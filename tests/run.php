@@ -765,7 +765,15 @@ $assert(str_contains($einvoiceService, 'checksum_sha256') && str_contains($einvo
 $assert(str_contains($inboundInvoiceService, 'pending_only') && str_contains($inboundInvoiceService, 'function acknowledge'), 'Le fatture passive devono essere acquisite con presa in carico esplicita.');
 $assert(str_contains($inboundInvoiceService, "'sdi_id'") && str_contains($inboundInvoiceService, "'sdi_received_at'"), 'La ricezione API deve conservare identificativo e data SdI.');
 $assert(str_contains($documentView, '/sdi-send') && str_contains($documentView, '/sdi-sync'), 'La fattura attiva deve esporre invio e sincronizzazione SdI.');
-$assert(str_contains((string) file_get_contents($base . '/bin/luna'), "case 'einvoice:sync':"), 'Comando schedulabile di sincronizzazione SdI mancante.');
+$sdiCli = (string) file_get_contents($base . '/bin/luna');
+$assert(str_contains($sdiCli, "case 'einvoice:sync':"), 'Comando schedulabile di sincronizzazione SdI mancante.');
+$assert(str_contains($sdiCli, "Env::bool('LUNA_EINVOICE_AUTO_IMPORT')")
+    && str_contains($sdiCli, "case 'einvoice:import-pending':")
+    && str_contains($sdiCli, '->receive(productionOnly: $autoImport)')
+    && str_contains($inboundInvoiceService, "(\$payload['environment'] ?? null) !== 'production'")
+    && preg_match('/->commit\(\$batchId, automaticSdi: true\);.*?->acknowledge\(\[\$file\]\);/s', $sdiCli)
+    && str_contains($importService, 'Documento già contabilizzato: nessuna modifica automatica.'),
+    'Il cron deve registrare le passive solo in produzione, confermarle dopo il salvataggio e non modificare i duplicati.');
 $importService = (string) file_get_contents($base . '/app/Service/ImportService.php');
 $assert(is_file($base . '/database/migrations/038_inbound_sdi_metadata.sql')
     && str_contains($importService, 'loadFatturaPaMetadata')

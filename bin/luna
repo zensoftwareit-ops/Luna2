@@ -196,10 +196,38 @@ try {
             echo "Totale: create {$totals['created']}, raccordate {$totals['linked']}, da verificare {$totals['pending']}, errori {$totals['errors']}.\n";
             break;
 
+        case 'einvoice:import-pending':
+            $batchIds = array_unique(array_slice($argv, 2));
+            if ($batchIds === [] || array_filter($batchIds, static fn (string $id): bool => !preg_match('/^[1-9][0-9]{0,17}$/D', $id))) {
+                throw new InvalidArgumentException('Uso: einvoice:import-pending ID_LOTTO [ID_LOTTO ...]');
+            }
+            $db = Database::connect();
+            $batch = $db->prepare("SELECT organization_id FROM import_batches WHERE id=? AND source_system='SDI_API' AND import_type='fatturapa'");
+            $failed = false;
+            foreach ($batchIds as $batchId) {
+                try {
+                    $batch->execute([(int) $batchId]);
+                    $organizationId = (int) $batch->fetchColumn();
+                    if (!$organizationId) {
+                        throw new InvalidArgumentException('Lotto di ricezione SdI non trovato.');
+                    }
+                    $userId = sdiImportUser($db, $organizationId);
+                    $result = (new ImportService($db, $organizationId, $userId, BASE_PATH . '/storage'))
+                        ->commit((int) $batchId, automaticSdi: true);
+                    echo "Lotto #{$batchId}: importate {$result['imported']}, già presenti {$result['skipped']}, errori {$result['errors']}.\n";
+                    $failed = $failed || $result['errors'] > 0;
+                } catch (Throwable $exception) {
+                    $failed = true;
+                    fwrite(STDERR, "Lotto #{$batchId}: {$exception->getMessage()}\n");
+                }
+            }
+            exit($failed ? 1 : 0);
+
         case 'einvoice:sync':
             $db = Database::connect();
+            $autoImport = Env::bool('LUNA_EINVOICE_AUTO_IMPORT');
             $organizations = $db->query("SELECT DISTINCT organization_id FROM api_endpoint_configs WHERE enabled=1 AND service_key IN ('EINVOICE_SDI','EINVOICE')")->fetchAll(PDO::FETCH_COLUMN);
-            $totals = ['inbound' => 0, 'notifications' => 0, 'updated' => 0, 'errors' => 0];
+            $totals = ['inbound' => 0, 'imported' => 0, 'notifications' => 0, 'updated' => 0, 'errors' => 0];
             foreach ($organizations as $organizationId) {
                 $organizationId = (int) $organizationId;
                 $user = $db->prepare("SELECT id FROM users WHERE organization_id=? AND active=1 ORDER BY FIELD(role,'OWNER','ADMIN','ACCOUNTANT'),id LIMIT 1");
@@ -215,11 +243,32 @@ try {
                 }
                 try {
                     $remote = new InboundInvoiceService($db, $organizationId);
-                    $files = $remote->receive();
-                    (new ImportService($db, $organizationId, $userId, BASE_PATH . '/storage'))
-                        ->ingestRemoteInvoices($files, Env::int('IMPORT_MAX_BYTES', 52428800));
-                    $remote->acknowledge($files);
-                    $totals['inbound'] += count($files);
+                    $files = $remote->receive(productionOnly: $autoImport);
+                    $import = new ImportService($db, $organizationId, $autoImport ? sdiImportUser($db, $organizationId) : $userId, BASE_PATH . '/storage');
+                    $maxBytes = Env::int('IMPORT_MAX_BYTES', 52428800);
+                    if (!$autoImport) {
+                        $import->ingestRemoteInvoices($files, $maxBytes);
+                        $remote->acknowledge($files);
+                        $totals['inbound'] += count($files);
+                        continue;
+                    }
+                    foreach ($files as $file) {
+                        try {
+                            $batchId = $import->ingestRemoteInvoices([$file], $maxBytes);
+                            $result = $import->commit($batchId, automaticSdi: true);
+                            $totals['imported'] += $result['imported'];
+                            $totals['errors'] += $result['errors'];
+                            if ($result['errors'] > 0) {
+                                fwrite(STDERR, "Azienda {$organizationId}, lotto #{$batchId}: {$result['errors']} righe da verificare in Importazioni.\n");
+                            }
+                            // Acknowledge only after the outcome is durable in Luna.
+                            $remote->acknowledge([$file]);
+                            $totals['inbound']++;
+                        } catch (Throwable $exception) {
+                            $totals['errors']++;
+                            fwrite(STDERR, "Azienda {$organizationId}, passiva SdI " . ($file['sdi_id'] ?? '?') . ": {$exception->getMessage()}\n");
+                        }
+                    }
                 } catch (InvalidArgumentException $exception) {
                     if (!str_contains($exception->getMessage(), 'non ha restituito nuove fatture')) {
                         $totals['errors']++;
@@ -230,16 +279,24 @@ try {
                     fwrite(STDERR, "Azienda {$organizationId}, fatture passive: {$exception->getMessage()}\n");
                 }
             }
-            echo "Fatturazione elettronica: passive {$totals['inbound']}, notifiche {$totals['notifications']}, trasmissioni aggiornate {$totals['updated']}, errori {$totals['errors']}.\n";
+            echo "Fatturazione elettronica: passive acquisite {$totals['inbound']}, registrate {$totals['imported']}, notifiche {$totals['notifications']}, trasmissioni aggiornate {$totals['updated']}, errori {$totals['errors']}.\n";
+            if ($autoImport && $totals['errors'] > 0) exit(1);
             break;
 
         default:
             echo "Luna2 CLI\n\n";
-            echo "  storage:init\n  key:generate\n  migrate\n  license:status\n  license:sync\n  cron:license\n  cron:daily\n  custom-domains:sync\n  datev:materialize-invoices\n  einvoice:sync\n";
+            echo "  storage:init\n  key:generate\n  migrate\n  license:status\n  license:sync\n  cron:license\n  cron:daily\n  custom-domains:sync\n  datev:materialize-invoices\n  einvoice:sync\n  einvoice:import-pending ID_LOTTO [ID_LOTTO ...]\n";
     }
 } catch (Throwable $exception) {
     fwrite(STDERR, 'Errore: ' . $exception->getMessage() . PHP_EOL);
     exit(1);
+}
+
+function sdiImportUser(PDO $db, int $organizationId): int
+{
+    $user = $db->prepare("SELECT id FROM users WHERE organization_id=? AND active=1 AND role IN ('OWNER','ADMIN','ACCOUNTANT') ORDER BY FIELD(role,'OWNER','ADMIN','ACCOUNTANT'),id LIMIT 1");
+    $user->execute([$organizationId]);
+    return (int) ($user->fetchColumn() ?: throw new RuntimeException('Nessun utente contabile attivo per l’importazione SdI.'));
 }
 
 function bootstrapSuperuser(PDO $db): void

@@ -85,12 +85,25 @@ final class ImportService
         return $batchId;
     }
 
-    public function commit(int $batchId, ?string $registrationDate = null): array
+    public function commit(int $batchId, ?string $registrationDate = null, bool $automaticSdi = false): array
     {
         $this->db->beginTransaction();
         $started = false;
         try {
             $batch = $this->batch($batchId, true);
+            if ($automaticSdi) {
+                if ($batch['source_system'] !== 'SDI_API' || $batch['import_type'] !== 'fatturapa') {
+                    throw new InvalidArgumentException('Il lotto non proviene dalla ricezione SdI.');
+                }
+                if (in_array($batch['status'], ['COMPLETED', 'COMPLETED_WITH_ERRORS', 'ROLLED_BACK'], true)) {
+                    // A retry after a failed acknowledgement must not repost a processed batch.
+                    $this->db->commit();
+                    return ['imported' => 0, 'skipped' => 0, 'errors' => 0];
+                }
+                if ($batch['status'] !== 'READY') {
+                    throw new InvalidArgumentException('Il lotto SdI non è pronto: verifica gli errori in Importazioni.');
+                }
+            }
             if (!in_array($batch['status'], ['READY', 'ERROR'], true)) throw new InvalidArgumentException('Il lotto non è pronto per l’importazione.');
             if ($batch['import_type'] === 'datev_koinos' && $batch['status'] !== 'READY') throw new InvalidArgumentException('Analisi Koinos incompleta: correggere il file e caricare un nuovo lotto. Nessuna acquisizione parziale consentita.');
             if ($batch['import_type'] === 'fatturapa') {
@@ -103,6 +116,9 @@ final class ImportService
             $statement = $this->db->prepare("SELECT * FROM import_rows WHERE batch_id = ? AND organization_id = ? AND status IN ('STAGED','VALID') ORDER BY source_file_id, source_row_number");
             $statement->execute([$batchId, $this->organizationId]);
             $rows = $statement->fetchAll();
+            if ($automaticSdi && $rows === []) {
+                throw new InvalidArgumentException('Il lotto SdI non contiene righe da registrare.');
+            }
             $result = match ($batch['import_type']) {
                 'customers' => $this->commitParties($batchId, $rows, 'customers'),
                 'suppliers' => $this->commitParties($batchId, $rows, 'suppliers'),
@@ -114,7 +130,7 @@ final class ImportService
                 'vat_movements' => $this->commitVatMovements($batchId, $rows),
                 'fixed_assets' => $this->commitFixedAssets($batchId, $rows),
                 'bank_transactions' => $this->commitBankTransactions($batchId, $rows),
-                'fatturapa' => $this->commitFatturaPa($batchId, $rows, (string) $registrationDate),
+                'fatturapa' => $this->commitFatturaPa($batchId, $rows, (string) $registrationDate, $automaticSdi),
                 'datev_koinos' => (new DatevKoinosImport($this->db, $this->organizationId, $this->userId))->commit($batchId, $rows),
                 default => throw new InvalidArgumentException('Importazione non gestita.'),
             };
@@ -675,6 +691,11 @@ final class ImportService
         $filename = mb_strtolower(basename(trim($filename)));
         if (str_ends_with($filename, '.p7m')) $filename = substr($filename, 0, -4);
         return $filename;
+    }
+
+    private function italianVatKey(mixed $value): string
+    {
+        return preg_replace('/^IT|\s+/i', '', trim((string) $value)) ?? '';
     }
 
     private function nullableString(mixed $value): ?string
@@ -1457,14 +1478,21 @@ final class ImportService
         return compact('imported', 'errors');
     }
 
-    private function commitFatturaPa(int $batchId, array $rows, string $registrationDate): array
+    private function commitFatturaPa(int $batchId, array $rows, string $registrationDate, bool $automaticSdi): array
     {
         $imported = 0; $errors = 0; $skipped = 0;
+        $organizationVat = $automaticSdi
+            ? $this->italianVatKey($this->db->query('SELECT vat_number FROM organizations WHERE id = ' . $this->organizationId)->fetchColumn())
+            : '';
         foreach ($rows as $staged) {
             $savepoint = 'fatturapa_row_' . (int) $staged['id'];
             $this->db->exec('SAVEPOINT ' . $savepoint);
             try {
                 $data = json_decode((string) $staged['normalized_data_json'], true, 512, JSON_THROW_ON_ERROR);
+                if ($automaticSdi && (($data['document_type'] ?? '') !== 'PURCHASE_INVOICE' || $organizationVat === ''
+                    || $this->italianVatKey($data['recipient_vat'] ?? '') !== $organizationVat)) {
+                    throw new InvalidArgumentException('La fattura non risulta passiva per la partita IVA di questa azienda. Verifica il destinatario.');
+                }
                 if (empty($data['number']) || empty($data['document_date']) || empty($data['counterparty_name'])) {
                     throw new InvalidArgumentException('Dati minimi FatturaPA mancanti.');
                 }
@@ -1480,7 +1508,8 @@ final class ImportService
             $find = $this->db->prepare("SELECT id FROM {$partyTable} WHERE organization_id = ? AND vat_number = ? LIMIT 1");
             $find->execute([$this->organizationId, $data['counterparty_vat']]);
             $partyId = (int) $find->fetchColumn();
-            if (!$partyId) {
+            $newParty = !$partyId;
+            if ($newParty) {
                 $this->db->prepare("INSERT INTO {$partyTable} (organization_id, business_name, vat_number, tax_code, address, postal_code, city, province, country_code, iban, bank_name, bank_abi, bank_cab, payment_method_code, active, source_import_batch_id, created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NOW(), NOW())")
                     ->execute([$this->organizationId, $data['counterparty_name'], $data['counterparty_vat'] ?: null,
                         $data['counterparty_tax_code'] ?: null, $data['counterparty_address'] ?: null, $data['counterparty_postal_code'] ?: null,
@@ -1491,7 +1520,7 @@ final class ImportService
                 $this->recordImport($batchId, $partyTable, $partyId, 'CREATE', null);
             }
             $partyPrefix = $partyTable === 'suppliers' ? 'FOR-' : 'CLI-';
-            $this->db->prepare(
+            if (!$automaticSdi || $newParty) $this->db->prepare(
                 "UPDATE {$partyTable} SET code = CONCAT(?, LPAD(id, 8, '0')), updated_at = NOW()"
                 . " WHERE id = ? AND organization_id = ? AND (code IS NULL OR TRIM(code) = '')"
             )->execute([$partyPrefix, $partyId, $this->organizationId]);
@@ -1547,7 +1576,17 @@ final class ImportService
                      WHERE organization_id = ? AND source_type = 'DOCUMENT' AND source_id = ? LIMIT 1"
                 );
                 $entry->execute([$this->organizationId, (int) $existing['id']]);
-                if ($entry->fetchColumn()) {
+                $hasJournal = (bool) $entry->fetchColumn();
+                if ($automaticSdi) {
+                    if (!$hasJournal) {
+                        throw new InvalidArgumentException('Documento già presente ma non contabilizzato: verifica il lotto prima di completarlo.');
+                    }
+                    $this->markRow($staged['id'], 'SKIPPED', 'Documento già contabilizzato: nessuna modifica automatica.', (int) $existing['id']);
+                    $this->db->exec('RELEASE SAVEPOINT ' . $savepoint);
+                    $skipped++;
+                    continue;
+                }
+                if ($hasJournal) {
                     $existingRegistrationDate = (string) ($existing['registration_date'] ?: $existing['document_date']);
                     if ($existingRegistrationDate !== $registrationDate) {
                         $this->recordImport($batchId, 'documents', (int) $existing['id'], 'UPDATE', $existing);

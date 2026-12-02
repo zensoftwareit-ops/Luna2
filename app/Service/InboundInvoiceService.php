@@ -8,10 +8,13 @@ use RuntimeException;
 final class InboundInvoiceService
 {
     public function __construct(private readonly PDO $db, private readonly int $organizationId) {}
-    public function receive(): array
+    public function receive(bool $productionOnly = false): array
     {
         $e=$this->endpoint();
         $payload=$this->request($e,'GET',(string)$e['receive_path'],['query'=>['direction'=>'inbound','pending_only'=>'true','limit'=>200]]);
+        if ($productionOnly && ($e['environment'] !== 'PRODUCTION' || ($payload['environment'] ?? null) !== 'production')) {
+            throw new InvalidArgumentException('L’importazione automatica richiede un endpoint SdI di produzione.');
+        }
         $items=is_array($payload['invoices']??null)?$payload['invoices']:[];$files=[];
         foreach($items as $i=>$item){
             if(!is_array($item))continue;

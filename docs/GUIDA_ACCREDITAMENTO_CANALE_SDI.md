@@ -301,7 +301,13 @@ Se invece si sceglie **Esegui un comando**, usare il percorso PHP reale del domi
 /opt/plesk/php/8.4/bin/php /var/www/vhosts/DOMINIO/httpdocs/bin/luna einvoice:sync
 ```
 
-Il job scarica notifiche e fatture passive; queste ultime vengono archiviate in **Importazioni** e richiedono anteprima/conferma prima della contabilizzazione.
+Il job scarica notifiche e fatture passive. Per registrare automaticamente le nuove passive di produzione, impostare `LUNA_EINVOICE_AUTO_IMPORT=true` nel `.env` dell’istanza Luna2. Il cron resta lo stesso. Usa come data di registrazione la data di creazione del lotto, non la data documento; le righe non registrabili rimangono segnalate in **Importazioni**. Le fatture già contabilizzate non vengono riallineate e gli XML caricati a mano mantengono l’anteprima.
+
+I lotti SdI già pronti e già presi in carico non vengono riscaricati dal cron. Dopo aver verificato che provengano dalla produzione e che le date dei lotti siano adatte alla registrazione, indicarli insieme in un comando una tantum, per esempio:
+
+```bash
+php bin/luna einvoice:import-pending 55 56 57 58 59 60 61
+```
 
 ## 9. Collaudo finale dell'istanza
 
@@ -310,7 +316,7 @@ Il job scarica notifiche e fatture passive; queste ultime vengono archiviate in 
 3. Aprirla e premere **Invia allo SdI**.
 4. Controllare prima l'Identificativo SdI, poi ricevuta di consegna o mancata consegna.
 5. Eseguire manualmente una volta `php bin/luna einvoice:sync`.
-6. Verificare che una fattura passiva compaia in **Importazioni**, controllarla e confermarla.
+6. Verificare che una fattura passiva compaia in **Importazioni**. Con l’automatismo attivo, verificare anche la fattura registrata; altrimenti controllare l’anteprima e confermarla.
 7. Verificare che un destinatario PA di 6 caratteri venga bloccato.
 
 Non aprire il canale ai clienti finché readiness, notifiche, ricezione passiva, backup di `storage/sdi` e backup di `SDI_STORAGE_KEY` non sono stati verificati.
