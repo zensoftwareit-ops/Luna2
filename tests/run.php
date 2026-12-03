@@ -647,6 +647,32 @@ $accountingFormView = (string) file_get_contents($base . '/views/accounting/form
 $documentPdfView = (string) file_get_contents($base . '/views/documents/pdf.php');
 $assert(str_contains($documentPdfView, 'Articolo IVA') && str_contains($documentPdfView, 'Non imponibile / esente / escluso'),
     'Il PDF fattura deve esporre il riepilogo fiscale per articolo e distinguere le operazioni escluse.');
+$renderPaymentPdf = static function (string $type, string $method = 'MP05', string $iban = 'IBAN_AZIENDA', string $status = 'DRAFT') use ($base): string {
+    $document = [
+        'document_type' => $type, 'status' => $status, 'number' => 'TEST-1', 'document_date' => '2026-12-03',
+        'counterparty_type' => $type === 'PURCHASE_INVOICE' ? 'SUPPLIER' : 'CUSTOMER',
+        'counterparty_name' => 'Controparte test', 'currency' => 'EUR', 'payment_method_code' => $method,
+        'bank_name' => 'BANCA_CONTROPARTE', 'bank_iban' => 'IBAN_CONTROPARTE',
+        'due_date' => '2026-12-30', 'taxable_total' => 100, 'vat_total' => 22, 'total' => 122,
+        'balance_due' => 122, 'stamp_duty_total' => 0, 'withholding_total' => 0,
+    ];
+    $organization = ['iban' => $iban];
+    $counterparty = $lines = [];
+    $definition = ['singular' => 'Fattura'];
+    ob_start();
+    require $base . '/views/documents/pdf.php';
+    return (string) ob_get_clean();
+};
+$salesPaymentPdf = $renderPaymentPdf('SALES_INVOICE');
+$assert(str_contains($salesPaymentPdf, 'IBAN_AZIENDA')
+    && !str_contains($salesPaymentPdf, 'IBAN_CONTROPARTE') && !str_contains($salesPaymentPdf, 'BANCA_CONTROPARTE')
+    && !str_contains($renderPaymentPdf('SALES_INVOICE', 'MP05', ''), 'IBAN_CONTROPARTE')
+    && !str_contains($renderPaymentPdf('SALES_INVOICE', 'MP01'), 'IBAN_AZIENDA')
+    && !str_contains($renderPaymentPdf('SALES_INVOICE', 'MP05', 'IBAN_AZIENDA', 'HISTORICAL'), 'IBAN_AZIENDA'),
+    'Il PDF delle fatture attive deve mostrare l’IBAN aziendale per il bonifico, mai la banca del cliente o il conto corrente attuale sullo storico.');
+$purchasePaymentPdf = $renderPaymentPdf('PURCHASE_INVOICE');
+$assert(str_contains($purchasePaymentPdf, 'IBAN_CONTROPARTE') && !str_contains($purchasePaymentPdf, 'IBAN_AZIENDA'),
+    'Nel PDF delle fatture passive l’IBAN deve restare quello riportato sul documento.');
 $assert(str_contains($entryView, 'source-document-preview') && str_contains($entryView, 'data-current-description'),
     'La prima nota deve mostrare la fattura e consentire di correggere la descrizione delle righe.');
 $assert(str_contains($accountingFormView, 'data-manual-account-catalog')
