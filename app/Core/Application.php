@@ -128,6 +128,7 @@ final class Application
         $router->add('POST', '/documents/{type}/{id}/sdi-send', [DocumentController::class, 'sendSdi']);
         $router->add('POST', '/documents/{type}/{id}/sdi-sync', [DocumentController::class, 'syncSdi']);
         $router->add('POST', '/documents/{type}/{id}/status', [DocumentController::class, 'status']);
+        $router->add('POST', '/documents/{type}/{id}/number', [DocumentController::class, 'renameDraftNumber']);
         $router->add('POST', '/documents/{type}/{id}/registration-date', [DocumentController::class, 'registrationDate']);
         $router->add('POST', '/documents/{type}/{id}/convert', [DocumentController::class, 'convert']);
 

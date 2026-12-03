@@ -305,6 +305,8 @@ L'emissione genera la registrazione contabile, il movimento IVA e la partita cli
 
 Dall’elenco **Fatture attive**, la colonna **Trasmissione SdI** permette di scegliere **Emetti e invia allo SdI** per una bozza controllata o **Invia allo SdI** per una fattura già emessa. La conferma esplicita quali operazioni verranno eseguite. Dopo l’invio, la colonna mostra l’ultimo esito noto e, quando disponibile, l’identificativo SdI. Usa **Aggiorna stato SdI** per verificare l’esito o apri lo stato per i dettagli. «Preso in carico» non equivale a «Consegnato».
 
+Per riprendere una serie importata nel formato `FPR 18/26`, apri una bozza non contabilizzata e mai trasmessa e usa **Numerazione fattura**. Inserisci il prossimo numero libero (nell’esempio `FPR 19/26`) e seleziona **Continua la serie FPR**. L’impostazione riguarda solo l’azienda e l’anno della bozza; i documenti già registrati e la numerazione degli altri anni non cambiano.
+
 ### 8.5 Note di credito
 
 Percorso: **Vendite - Note di credito**.

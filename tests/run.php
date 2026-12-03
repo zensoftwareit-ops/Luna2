@@ -772,6 +772,14 @@ $assert(str_contains($einvoiceService, 'checksum_sha256') && str_contains($einvo
 $assert(str_contains($inboundInvoiceService, 'pending_only') && str_contains($inboundInvoiceService, 'function acknowledge'), 'Le fatture passive devono essere acquisite con presa in carico esplicita.');
 $assert(str_contains($inboundInvoiceService, "'sdi_id'") && str_contains($inboundInvoiceService, "'sdi_received_at'"), 'La ricezione API deve conservare identificativo e data SdI.');
 $assert(str_contains($documentView, '/sdi-send') && str_contains($documentView, '/sdi-sync'), 'La fattura attiva deve esporre invio e sincronizzazione SdI.');
+$numberService = (string) file_get_contents($base . '/app/Service/DocumentNumberService.php');
+$assert(str_contains($application, "'/documents/{type}/{id}/number'")
+    && str_contains($documentView, 'Continua la serie FPR')
+    && str_contains($numberService, 'renameSalesDraft')
+    && str_contains($numberService, "d.status = 'DRAFT'")
+    && str_contains($numberService, 'invoiceNumberInUse')
+    && str_contains($numberService, 'lastFprProgressive'),
+    'La serie fatture per anno deve considerare lo storico e proteggere le fatture già registrate.');
 $renderSdiCell = static function (string $status, ?array $transmission, bool $canManageSdi = true) use ($base): string {
     $document = ['id' => 42, 'status' => $status, 'number' => 'FPR 42'];
     $type = 'invoices';

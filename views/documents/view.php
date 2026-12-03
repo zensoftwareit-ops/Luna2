@@ -2,6 +2,18 @@
 <div class="page-actions"><a class="button" href="/documents/<?= View::e($type) ?>">← Elenco</a><div class="inline-actions"><a class="button" href="/documents/<?= View::e($type) ?>/<?= (int)$document['id'] ?>/pdf">PDF</a><?php if(in_array($definition['code'],['SALES_INVOICE','CREDIT_NOTE'],true)):?><a class="button" href="/documents/<?= View::e($type) ?>/<?= (int)$document['id'] ?>/xml">XML FatturaPA</a><?php endif;?><a class="button" href="/operations/communications">Invia e-mail</a><?php if(in_array($definition['code'],['SALES_ORDER','DDT'],true)):?><a class="button" href="/operations/logistics">Picking</a><?php endif;?></div></div>
 <section class="card document-head"><div><span class="eyebrow"><?= View::e($definition['singular']) ?></span><h1><?= View::e($document['number']) ?></h1><p><?= View::e($document['counterparty_name']) ?> · Data documento <?= View::date($document['document_date']) ?><?php if (!empty($document['registration_date'])): ?> · Registrata il <?= View::date($document['registration_date']) ?><?php endif; ?></p></div><div class="document-total"><span>Totale</span><strong><?= View::money($document['total']) ?></strong><span class="badge status-<?= strtolower($document['status']) ?>"><?= View::e(View::label($document['status'])) ?></span><?php if(($document['fulfillment_status']??'NOT_REQUIRED')!=='NOT_REQUIRED'):?><span class="badge status-<?= strtolower($document['fulfillment_status']) ?>"><?= View::e($document['fulfillment_status']) ?></span><?php endif;?></div></section>
 <?php if($document['status']==='HISTORICAL'):?><div class="notice info">Documento storico acquisito dall’XML originale DATEV. È disponibile per consultazione e stampa; non genera nuovamente prima nota, IVA o scadenze.</div><?php endif;?>
+<?php if ($definition['code'] === 'SALES_INVOICE' && $document['status'] === 'DRAFT' && empty($document['source_import_batch_id'])
+    && !$transmission && in_array((string) (\Luna\Core\Auth::user()['role'] ?? ''), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)): ?>
+<section class="card form-card">
+    <div class="card-header"><div><h2>Numerazione fattura</h2><p>Cambia il numero di questa bozza. Per proseguire le fatture importate, inserisci il prossimo numero della serie (es. FPR 19/<?= View::e(substr((string) $document['fiscal_year'], -2)) ?>) e attiva la serie per il <?= (int) $document['fiscal_year'] ?>.</p></div></div>
+    <form method="post" action="/documents/invoices/<?= (int) $document['id'] ?>/number" class="form-grid">
+        <input type="hidden" name="_token" value="<?= $token ?>">
+        <label class="field"><span>Numero fattura</span><input name="number" value="<?= View::e($document['number']) ?>" maxlength="20" required></label>
+        <label class="checkbox-field"><input type="checkbox" name="continue_fpr" value="1"> Continua la serie FPR per il <?= (int) $document['fiscal_year'] ?></label>
+        <div class="form-actions"><button class="button" type="submit">Salva numero</button></div>
+    </form>
+</section>
+<?php endif; ?>
 <?php if ($definition['code'] === 'PURCHASE_INVOICE' && (!empty($document['sdi_id']) || !empty($document['sdi_received_at']))): ?>
 <section class="card"><div class="card-header"><div><span class="eyebrow">Fatturazione elettronica passiva</span><h2>Ricezione SdI</h2><p>Dati originali di consegna, distinti dalla data del documento e dalla registrazione contabile.</p></div></div><div class="detail-grid"><div><small>Identificativo SdI</small><strong><?= View::e($document['sdi_id'] ?: '—') ?></strong></div><div><small>Data e ora di ricezione</small><strong><?= View::dateTime($document['sdi_received_at']) ?></strong></div></div></section>
 <?php endif; ?>

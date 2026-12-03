@@ -281,6 +281,27 @@ final class DocumentController extends BaseController
         $this->redirect('/documents/' . $targetSlug . '/' . $targetId, 'Documento convertito correttamente.');
     }
 
+    public function renameDraftNumber(string $type, string $id): never
+    {
+        $this->requireRoles(self::SDI_ROLES);
+        $definition = $this->type($type);
+        $path = '/documents/invoices/' . (int) $id;
+        if ($definition['code'] !== 'SALES_INVOICE') {
+            $this->redirect('/documents/' . $type . '/' . (int) $id, 'La rinumerazione è riservata alle bozze delle fatture attive.', 'error');
+        }
+        try {
+            [$document] = $this->loadDocument((int) $id, 'SALES_INVOICE');
+            $result = (new DocumentNumberService($this->db, Auth::organizationId()))->renameSalesDraft(
+                (int) $id, (int) $document['fiscal_year'], (string) ($_POST['number'] ?? ''),
+                ($_POST['continue_fpr'] ?? '') === '1', Auth::id(),
+            );
+            $this->audit('RENUMBER', 'documents', (int) $id, $result);
+        } catch (InvalidArgumentException $exception) {
+            $this->redirect($path, $exception->getMessage(), 'error');
+        }
+        $this->redirect($path, 'Numero fattura aggiornato.' . ($result['continued_fpr'] ? ' Serie FPR attivata per il ' . $result['year'] . '.' : ''));
+    }
+
     public function registrationDate(string $type, string $id): never
     {
         $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT']);
