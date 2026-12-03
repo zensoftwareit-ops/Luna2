@@ -741,6 +741,13 @@ $assert(
     'Il design system deve coprire tutti i controlli visibili, i file e i form compatti.'
 );
 $documentFormView = (string) file_get_contents($base . '/views/documents/form.php');
+$assert(str_contains($documentFormView, 'data-customer-lookup')
+    && str_contains($documentFormView, 'name="counterparty_id" required data-counterparty')
+    && str_contains($documentFormView, 'data-vat-number')
+    && str_contains($appJs, "search.setAttribute('role', 'combobox')")
+    && str_contains($appJs, "select.dispatchEvent(new Event('change', { bubbles: true }))")
+    && str_contains($appJs, 'Seleziona un cliente dalla tendina.'),
+    'La ricerca cliente deve mantenere il selettore originale e gli automatismi del documento.');
 $assert(
     substr_count($documentFormView, 'class="field') >= 8
     && !preg_match('/<label(?:\s+class="full-width")?>\s*<span>/', $documentFormView),

@@ -780,13 +780,150 @@ document.querySelectorAll('[data-party-form]').forEach((form) => {
     });
 });
 
+document.querySelectorAll('[data-customer-lookup]').forEach((lookup) => {
+    const select = lookup.querySelector('[data-counterparty]');
+    const label = document.getElementById('document-counterparty-label');
+    if (!select || !label) return;
+    const normalize = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('it');
+    const customers = Array.from(select.options).filter((option) => option.value).map((option) => ({
+        id: option.value,
+        label: option.text.trim(),
+        vat: option.dataset.vatNumber || '',
+        key: normalize(`${option.text} ${option.dataset.vatNumber || ''}`),
+    }));
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.id = `${select.id}-search`;
+    search.placeholder = 'Cerca per nome, codice o partita IVA…';
+    search.autocomplete = 'off';
+    search.required = select.required;
+    search.setAttribute('role', 'combobox');
+    search.setAttribute('aria-autocomplete', 'list');
+    search.setAttribute('aria-expanded', 'false');
+    const results = document.createElement('div');
+    results.id = `${select.id}-results`;
+    results.className = 'account-lookup-results';
+    results.setAttribute('role', 'listbox');
+    results.setAttribute('aria-labelledby', label.id);
+    results.hidden = true;
+    search.setAttribute('aria-controls', results.id);
+    let activeIndex = -1;
+    let choices = [];
+    let selectedLabel = '';
+
+    const activate = (index) => {
+        choices[activeIndex]?.setAttribute('aria-selected', 'false');
+        choices[activeIndex]?.classList.remove('active');
+        activeIndex = index;
+        const choice = choices[index];
+        if (!choice) {
+            search.removeAttribute('aria-activedescendant');
+            return;
+        }
+        choice.setAttribute('aria-selected', 'true');
+        choice.classList.add('active');
+        search.setAttribute('aria-activedescendant', choice.id);
+        choice.scrollIntoView({ block: 'nearest' });
+    };
+    const close = () => {
+        activate(-1);
+        results.hidden = true;
+        search.setAttribute('aria-expanded', 'false');
+    };
+    const choose = (customer) => {
+        select.value = customer.id;
+        search.value = selectedLabel = customer.label;
+        search.setCustomValidity('');
+        close();
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const syncSelection = () => {
+        search.value = selectedLabel = select.value ? select.selectedOptions[0].text.trim() : '';
+        search.setCustomValidity('');
+        close();
+    };
+    const render = () => {
+        const terms = normalize(search.value === selectedLabel ? '' : search.value.trim()).split(/\s+/).filter(Boolean);
+        const matches = customers.filter(({ key }) => terms.every((term) => key.includes(term)));
+        activate(-1);
+        choices = [];
+        results.replaceChildren();
+        matches.slice(0, 40).forEach((customer, index) => {
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.tabIndex = -1;
+            option.id = `${results.id}-${index}`;
+            option.className = 'account-lookup-option';
+            option.setAttribute('role', 'option');
+            option.setAttribute('aria-selected', 'false');
+            const name = document.createElement('strong');
+            name.textContent = customer.label;
+            option.append(name);
+            if (customer.vat) {
+                const vat = document.createElement('small');
+                vat.textContent = `P. IVA ${customer.vat}`;
+                option.append(vat);
+            }
+            option.addEventListener('mousedown', (event) => event.preventDefault());
+            option.addEventListener('click', () => choose(customer));
+            results.append(option);
+            choices.push(option);
+        });
+        if (matches.length === 0 || matches.length > 40) {
+            const hint = document.createElement('div');
+            hint.className = 'account-lookup-empty';
+            hint.setAttribute('role', 'status');
+            hint.textContent = matches.length ? 'Digita per restringere i risultati.' : 'Nessun cliente trovato.';
+            results.append(hint);
+        }
+        results.hidden = false;
+        search.setAttribute('aria-expanded', 'true');
+    };
+
+    search.addEventListener('focus', () => { search.select(); render(); });
+    search.addEventListener('click', () => { if (results.hidden) render(); });
+    search.addEventListener('blur', close);
+    search.addEventListener('input', () => {
+        if (search.value !== selectedLabel) {
+            select.value = '';
+            selectedLabel = '';
+        }
+        search.setCustomValidity(select.value || !search.value ? '' : 'Seleziona un cliente dalla tendina.');
+        render();
+    });
+    search.addEventListener('keydown', (event) => {
+        if (event.isComposing) return;
+        if (event.key === 'Escape' && !results.hidden) {
+            event.preventDefault();
+            close();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (results.hidden) render();
+            if (!choices.length) return;
+            const next = event.key === 'ArrowDown' ? activeIndex + 1 : (activeIndex < 0 ? choices.length - 1 : activeIndex - 1);
+            activate(Math.max(0, Math.min(choices.length - 1, next)));
+        } else if (event.key === 'Enter' && !results.hidden) {
+            event.preventDefault();
+            choices[activeIndex]?.click();
+        }
+    });
+    select.addEventListener('change', syncSelection);
+    select.form?.addEventListener('reset', () => setTimeout(syncSelection, 0));
+    window.addEventListener('pageshow', syncSelection);
+    lookup.append(search, results);
+    select.hidden = true;
+    select.required = false;
+    label.htmlFor = search.id;
+    syncSelection();
+});
+
 document.querySelectorAll('[data-document-form]').forEach((form) => {
     const party = form.querySelector('[data-counterparty]');
     const documentDate = form.querySelector('[name="document_date"]');
     const dueDate = form.querySelector('[name="due_date"]');
     const calculateDueDate = () => {
         const option = party?.selectedOptions?.[0];
-        if (!option || !documentDate?.value || !dueDate) return;
+        if (!option?.value || !documentDate?.value || !dueDate) return;
         const base = new Date(`${documentDate.value}T12:00:00`);
         if (option.dataset.monthEnd === '1') base.setMonth(base.getMonth() + 1, 0);
         base.setDate(base.getDate() + Number(option.dataset.paymentDays || 30));

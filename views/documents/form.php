@@ -3,7 +3,27 @@
 <input type="hidden" name="_token" value="<?= View::e(Csrf::token()) ?>">
 <section class="card form-card">
 <div class="form-grid">
-<label class="field"><span><?= $definition['counterparty'] === 'customer' ? 'Cliente' : 'Fornitore' ?> *</span><select name="counterparty_id" required data-counterparty><option value="">Seleziona…</option><?php foreach ($counterparties as $party): ?><option value="<?= (int) $party['id'] ?>" data-payment-days="<?= (int) ($party['payment_days'] ?? 30) ?>" data-month-end="<?= !empty($party['payment_month_end']) ? '1' : '0' ?>" data-method="<?= View::e($party['payment_method_code'] ?? '') ?>" data-withholding="<?= !empty($party['withholding_enabled']) ? '1' : '0' ?>" data-withholding-type="<?= View::e($party['withholding_type'] ?? '') ?>" data-withholding-rate="<?= View::e($party['withholding_rate'] ?? '') ?>" data-withholding-taxable="<?= View::e($party['withholding_taxable_percent'] ?? '') ?>" data-withholding-cause="<?= View::e($party['withholding_cause'] ?? '') ?>"><?= View::e(($party['code'] ? $party['code'] . ' · ' : '') . $party['business_name']) ?></option><?php endforeach; ?></select></label>
+<?php $isCustomer = $definition['counterparty'] === 'customer'; ?>
+<div class="field">
+    <label for="document-counterparty" id="document-counterparty-label"><span><?= $isCustomer ? 'Cliente' : 'Fornitore' ?> *</span></label>
+    <div class="account-lookup" <?= $isCustomer ? 'data-customer-lookup' : '' ?>>
+        <select id="document-counterparty" name="counterparty_id" required data-counterparty>
+            <option value="">Seleziona…</option>
+            <?php foreach ($counterparties as $party): ?>
+                <option value="<?= (int) $party['id'] ?>"
+                    <?php if ($isCustomer): ?>data-vat-number="<?= View::e($party['vat_number'] ?? '') ?>"<?php endif; ?>
+                    data-payment-days="<?= (int) ($party['payment_days'] ?? 30) ?>"
+                    data-month-end="<?= !empty($party['payment_month_end']) ? '1' : '0' ?>"
+                    data-method="<?= View::e($party['payment_method_code'] ?? '') ?>"
+                    data-withholding="<?= !empty($party['withholding_enabled']) ? '1' : '0' ?>"
+                    data-withholding-type="<?= View::e($party['withholding_type'] ?? '') ?>"
+                    data-withholding-rate="<?= View::e($party['withholding_rate'] ?? '') ?>"
+                    data-withholding-taxable="<?= View::e($party['withholding_taxable_percent'] ?? '') ?>"
+                    data-withholding-cause="<?= View::e($party['withholding_cause'] ?? '') ?>"><?= View::e(($party['code'] ? $party['code'] . ' · ' : '') . $party['business_name']) ?></option>
+            <?php endforeach; ?>
+        </select>
+    </div>
+</div>
 <label class="field"><span>Data documento *</span><input type="date" name="document_date" value="<?= View::e($document['document_date']) ?>" required></label>
 <label class="field"><span>Scadenza</span><input type="date" name="due_date" value="<?= View::e($document['due_date']) ?>"></label>
 <label class="field"><span>Valuta</span><input name="currency" value="<?= View::e($document['currency']) ?>" maxlength="3"></label>
