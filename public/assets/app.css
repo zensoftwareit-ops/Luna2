@@ -250,3 +250,4 @@ button,input,select,textarea{font:inherit}.icon{width:20px;height:20px;display:i
 @media(max-width:900px){.statement-columns{grid-template-columns:1fr}.statement-report>header,.statement-report>footer{align-items:flex-start;flex-direction:column}}
 @media print{.statement-columns{grid-template-columns:repeat(2,minmax(0,1fr));gap:7mm}.statement-report{font-size:8pt}.statement-section{break-inside:avoid}.statement-section th,.statement-section td{padding:3px 5px;font-size:7pt}.statement-report>header,.statement-report>footer{border-color:#999;box-shadow:none}.statement-account-link{color:#000;text-decoration:none}}
 .account-ledger-link{display:inline-flex;margin-top:6px;color:var(--primary);font-size:9px;font-weight:750;text-decoration:none}.account-ledger-link[hidden]{display:none}.account-ledger-link:hover{text-decoration:underline}
+.sdi-list-cell form:not(:first-child){margin-top:5px}

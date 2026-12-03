@@ -765,6 +765,23 @@ $assert(str_contains($einvoiceService, 'checksum_sha256') && str_contains($einvo
 $assert(str_contains($inboundInvoiceService, 'pending_only') && str_contains($inboundInvoiceService, 'function acknowledge'), 'Le fatture passive devono essere acquisite con presa in carico esplicita.');
 $assert(str_contains($inboundInvoiceService, "'sdi_id'") && str_contains($inboundInvoiceService, "'sdi_received_at'"), 'La ricezione API deve conservare identificativo e data SdI.');
 $assert(str_contains($documentView, '/sdi-send') && str_contains($documentView, '/sdi-sync'), 'La fattura attiva deve esporre invio e sincronizzazione SdI.');
+$renderSdiCell = static function (string $status, ?array $transmission, bool $canManageSdi = true) use ($base): string {
+    $document = ['id' => 42, 'status' => $status, 'number' => 'FPR 42'];
+    $type = 'invoices';
+    ob_start();
+    require $base . '/views/documents/sdi-list-action.php';
+    return (string) ob_get_clean();
+};
+$assert(str_contains($documentIndex, 'Trasmissione SdI') && str_contains($documentIndex, '/sdi-list-action.php'),
+    'L’elenco delle fatture deve mostrare la trasmissione SdI.');
+$assert(str_contains($renderSdiCell('DRAFT', null), 'Emetti e invia allo SdI')
+    && str_contains($renderSdiCell('ISSUED', null), '/sdi-send')
+    && !str_contains($renderSdiCell('HISTORICAL', null), '/sdi-send')
+    && !str_contains($renderSdiCell('ISSUED', null, false), '/sdi-send'), 'Azioni SdI incoerenti con stato o permessi.');
+$assert(str_contains($renderSdiCell('REJECTED', ['status' => 'REJECTED_BY_SDI']), 'Reinvia correzione')
+    && str_contains($renderSdiCell('SENT', ['status' => 'ACCEPTED_BY_SDI', 'external_id' => 'remote']), 'in attesa di esito')
+    && str_contains($renderSdiCell('ACCEPTED', ['status' => 'DELIVERED', 'sdi_id' => '123']), 'ID SdI: 123')
+    && !str_contains($renderSdiCell('ACCEPTED', ['status' => 'DELIVERED']), '/sdi-send'), 'Esiti e reinvii SdI non corretti.');
 $sdiCli = (string) file_get_contents($base . '/bin/luna');
 $assert(str_contains($sdiCli, "case 'einvoice:sync':"), 'Comando schedulabile di sincronizzazione SdI mancante.');
 $assert(str_contains($sdiCli, "Env::bool('LUNA_EINVOICE_AUTO_IMPORT')")

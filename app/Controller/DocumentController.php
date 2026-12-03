@@ -7,6 +7,7 @@ namespace Luna\Controller;
 use Dompdf\Dompdf;
 use InvalidArgumentException;
 use Luna\Core\Auth;
+use Luna\Core\View;
 use Luna\Service\AccountingService;
 use Luna\Service\EinvoiceService;
 use Luna\Service\FatturaPaService;
@@ -19,6 +20,7 @@ use Throwable;
 
 final class DocumentController extends BaseController
 {
+    private const SDI_ROLES = ['OWNER', 'ADMIN', 'ACCOUNTANT'];
     private const TYPES = [
         'quotes' => ['feature' => 'sales', 'code' => 'QUOTE', 'title' => 'Preventivi', 'singular' => 'Preventivo', 'prefix' => 'PREV', 'counterparty' => 'customer'],
         'orders' => ['feature' => 'sales', 'code' => 'SALES_ORDER', 'title' => 'Ordini clienti', 'singular' => 'Ordine', 'prefix' => 'ORD', 'counterparty' => 'customer'],
@@ -38,13 +40,16 @@ final class DocumentController extends BaseController
             $documents, $search, $from, $to, $counterpartyId, $status,
             $sort, $direction, $perPage, $page, $pages, $total,
         ] = $this->documentList($definition, true);
+        $showSdi = in_array($definition['code'], ['SALES_INVOICE', 'CREDIT_NOTE'], true);
+        $canManageSdi = in_array(Auth::user()['role'] ?? '', self::SDI_ROLES, true);
+        $sdiTransmissions = $showSdi ? $this->latestSdiTransmissions(array_column($documents, 'id')) : [];
         $table = $definition['counterparty'] === 'customer' ? 'customers' : 'suppliers';
         $statement = $this->db->prepare("SELECT id, code, business_name FROM {$table} WHERE organization_id = ? ORDER BY business_name");
         $statement->execute([Auth::organizationId()]);
         $counterparties = $statement->fetchAll();
         $this->view->render('documents/index', compact(
             'type', 'definition', 'documents', 'search', 'from', 'to', 'counterpartyId', 'status', 'counterparties',
-            'sort', 'direction', 'perPage', 'page', 'pages', 'total'
+            'sort', 'direction', 'perPage', 'page', 'pages', 'total', 'showSdi', 'canManageSdi', 'sdiTransmissions'
         ) + ['title' => $definition['title']]);
     }
 
@@ -362,36 +367,51 @@ final class DocumentController extends BaseController
 
     public function sendSdi(string $type, string $id): never
     {
-        $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT']);
+        $this->requireRoles(self::SDI_ROLES);
         $definition = $this->type($type);
+        $fromList = ($_POST['from_list'] ?? '') === '1';
+        $returnPath = '/documents/' . $type . ($fromList ? '' : '/' . (int) $id);
         if (!in_array($definition['code'], ['SALES_INVOICE', 'CREDIT_NOTE'], true)) {
-            $this->redirect('/documents/' . $type . '/' . (int) $id, 'Questo documento non può essere trasmesso allo SdI.', 'error');
+            $this->redirect($returnPath, 'Questo documento non può essere trasmesso allo SdI.', 'error');
         }
+        $emitted = false;
         try {
-            $this->loadDocument((int) $id, $definition['code']);
-            $result = (new EinvoiceService($this->db, Auth::organizationId(), Auth::id()))->send((int) $id);
+            $document = $this->loadDocument((int) $id, $definition['code']);
+            $service = new EinvoiceService($this->db, Auth::organizationId(), Auth::id());
+            if ($fromList && ($_POST['emit_draft'] ?? '') === '1') {
+                $service->assertDraftSendConfigured((int) $id);
+                if (!$this->changeStatus((int) $id, $definition['code'], 'ISSUED', onlyDraft: true)) {
+                    throw new InvalidArgumentException('La fattura non è più una bozza da emettere. Verifica lo stato nell’elenco.');
+                }
+                $emitted = true;
+                $this->audit('STATUS_CHANGE', 'documents', (int) $id, ['status' => 'ISSUED']);
+            }
+            $result = $service->send((int) $id);
             $this->audit('SDI_SEND', 'documents', (int) $id, ['transmission_id' => $result['id'] ?? null, 'status' => $result['status'] ?? null]);
-            $this->redirect('/documents/' . $type . '/' . (int) $id, 'Fattura affidata al canale SdI. Stato: ' . ($result['status'] ?? 'in elaborazione') . '.');
+            $message = 'Trasmissione SdI ' . $document['number'] . ': ' . View::label($result['status'] ?? 'PROCESSING') . '.';
+            $this->redirect($returnPath, $message, EinvoiceService::isRetryable($result['status'] ?? '') ? 'error' : 'success');
         } catch (Throwable $exception) {
-            $this->redirect('/documents/' . $type . '/' . (int) $id, 'Invio SdI non completato: ' . $exception->getMessage(), 'error');
+            $this->redirect($returnPath, ($emitted ? 'Documento emesso in Luna, ma invio' : 'Invio') . ' SdI non completato: ' . $exception->getMessage(), 'error');
         }
     }
 
     public function syncSdi(string $type, string $id): never
     {
-        $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT']);
+        $this->requireRoles(self::SDI_ROLES);
         $definition = $this->type($type);
+        $returnPath = '/documents/' . $type . (($_POST['from_list'] ?? '') === '1' ? '' : '/' . (int) $id);
         if (!in_array($definition['code'], ['SALES_INVOICE', 'CREDIT_NOTE'], true)) {
             $this->redirect('/documents/' . $type . '/' . (int) $id, 'Questo documento non prevede stati SdI.', 'error');
         }
         try {
+            $this->loadDocument((int) $id, $definition['code']);
             $service = new EinvoiceService($this->db, Auth::organizationId(), Auth::id());
             $result = $service->syncTransmission((int) $id);
             $notifications = $service->syncNotifications();
             $this->audit('SDI_SYNC', 'documents', (int) $id, ['status' => $result['status'] ?? null] + $notifications);
-            $this->redirect('/documents/' . $type . '/' . (int) $id, 'Stato SdI aggiornato: ' . ($result['status'] ?? 'sconosciuto') . '.');
+            $this->redirect($returnPath, 'Stato SdI aggiornato: ' . View::label($result['status'] ?? 'Sconosciuto') . '.');
         } catch (Throwable $exception) {
-            $this->redirect('/documents/' . $type . '/' . (int) $id, 'Aggiornamento SdI non completato: ' . $exception->getMessage(), 'error');
+            $this->redirect($returnPath, 'Aggiornamento SdI non completato: ' . $exception->getMessage(), 'error');
         }
     }
 
@@ -409,10 +429,24 @@ final class DocumentController extends BaseController
         if (!in_array($status, $allowed, true)) {
             throw new InvalidArgumentException('Stato non valido.');
         }
+        $this->changeStatus((int) $id, $definition['code'], $status);
+        $this->audit('STATUS_CHANGE', 'documents', (int) $id, ['status' => $status]);
+        $this->redirect("/documents/{$type}/{$id}", 'Stato aggiornato.');
+    }
+
+    private function changeStatus(int $id, string $code, string $status, bool $onlyDraft = false): bool
+    {
         $this->db->beginTransaction();
         try {
-            $statement = $this->db->prepare('UPDATE documents SET status = ?, updated_by = ?, updated_at = NOW() WHERE id = ? AND organization_id = ? AND document_type = ?');
-            $statement->execute([$status, Auth::id(), (int) $id, Auth::organizationId(), $definition['code']]);
+            $statement = $this->db->prepare("UPDATE documents SET status = ?, updated_by = ?, updated_at = NOW() WHERE id = ? AND organization_id = ? AND document_type = ?"
+                . ($onlyDraft ? " AND status = 'DRAFT' AND NOT EXISTS (
+                    SELECT 1 FROM sdi_transmissions st WHERE st.organization_id = documents.organization_id AND st.document_id = documents.id
+                )" : ''));
+            $statement->execute([$status, Auth::id(), $id, Auth::organizationId(), $code]);
+            if ($onlyDraft && $statement->rowCount() === 0) {
+                $this->db->rollBack();
+                return false;
+            }
             if (in_array($status, ['ISSUED', 'RECEIVED'], true)) {
                 (new AccountingService($this->db, Auth::organizationId(), Auth::id()))->postDocument((int) $id);
                 (new ReceivablesService($this->db, Auth::organizationId(), Auth::id()))->syncDocumentById((int) $id);
@@ -424,8 +458,21 @@ final class DocumentController extends BaseController
             }
             throw $exception;
         }
-        $this->audit('STATUS_CHANGE', 'documents', (int) $id, ['status' => $status]);
-        $this->redirect("/documents/{$type}/{$id}", 'Stato aggiornato.');
+        return true;
+    }
+
+    private function latestSdiTransmissions(array $documentIds): array
+    {
+        if ($documentIds === []) return [];
+        $placeholders = implode(',', array_fill(0, count($documentIds), '?'));
+        $statement = $this->db->prepare(
+            "SELECT document_id, status, sdi_id, external_id
+             FROM sdi_transmissions
+             WHERE id IN (SELECT MAX(id) FROM sdi_transmissions
+                          WHERE organization_id = ? AND document_id IN ({$placeholders}) GROUP BY document_id)"
+        );
+        $statement->execute([Auth::organizationId(), ...$documentIds]);
+        return array_column($statement->fetchAll(), null, 'document_id');
     }
 
     private function type(string $type): array

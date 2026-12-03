@@ -11,6 +11,11 @@ use RuntimeException;
 
 final class EinvoiceService
 {
+    public static function isRetryable(string $status): bool
+    {
+        return in_array($status, ['REJECTED_BY_SDI', 'SEND_FAILED', 'SDI_ERROR', 'ERROR'], true);
+    }
+
     public function __construct(
         private readonly PDO $db,
         private readonly int $organizationId,
@@ -21,31 +26,13 @@ final class EinvoiceService
     /** @return array<string,mixed> */
     public function send(int $documentId): array
     {
-        $document = $this->document($documentId);
-        if (!in_array((string) $document['document_type'], ['SALES_INVOICE', 'CREDIT_NOTE'], true)) {
-            throw new InvalidArgumentException('Solo fatture e note di credito attive possono essere inviate allo SdI.');
-        }
-        if (!in_array((string) $document['status'], ['ISSUED', 'REJECTED'], true)) {
-            throw new InvalidArgumentException('Prima rendi emesso il documento; allo SdI non possono essere inviate bozze.');
-        }
-        $customer = $this->row('SELECT * FROM customers WHERE id = ? AND organization_id = ?', [(int) $document['counterparty_id'], $this->organizationId]);
-        if (!$customer) {
-            throw new InvalidArgumentException('Cliente della fattura non disponibile.');
-        }
-        $recipientCode = strtoupper(trim((string) ($customer['sdi_code'] ?? '')));
-        if (strlen($recipientCode) === 6) {
-            throw new InvalidArgumentException('Invio verso PA non ancora attivo: il codice destinatario indicato è un codice ufficio di 6 caratteri.');
-        }
-        if ($recipientCode !== '' && !preg_match('/^[A-Z0-9]{7}$/', $recipientCode)) {
-            throw new InvalidArgumentException('Per i privati il codice destinatario deve contenere esattamente 7 caratteri alfanumerici.');
-        }
+        $this->validateDocumentForSend($documentId);
 
         $latest = $this->row(
             'SELECT * FROM sdi_transmissions WHERE organization_id=? AND document_id=? ORDER BY id DESC LIMIT 1',
             [$this->organizationId, $documentId],
         );
-        $retryable = ['REJECTED_BY_SDI', 'SEND_FAILED', 'SDI_ERROR', 'ERROR'];
-        if ($latest && !in_array((string) $latest['status'], $retryable, true)) {
+        if ($latest && !self::isRetryable((string) $latest['status'])) {
             return $latest;
         }
         $attemptStatement = $this->db->prepare('SELECT COUNT(*) FROM sdi_transmissions WHERE organization_id=? AND document_id=?');
@@ -245,6 +232,35 @@ final class EinvoiceService
         $row = $this->row('SELECT * FROM documents WHERE id=? AND organization_id=?', [$id, $this->organizationId]);
         if (!$row) throw new InvalidArgumentException('Documento non trovato.');
         return $row;
+    }
+
+    public function assertDraftSendConfigured(int $documentId): void
+    {
+        $this->validateDocumentForSend($documentId, allowDraft: true);
+        $this->endpoint(true);
+    }
+
+    private function validateDocumentForSend(int $documentId, bool $allowDraft = false): void
+    {
+        $document = $this->document($documentId);
+        if (!in_array((string) $document['document_type'], ['SALES_INVOICE', 'CREDIT_NOTE'], true)) {
+            throw new InvalidArgumentException('Solo fatture e note di credito attive possono essere inviate allo SdI.');
+        }
+        if (!in_array((string) $document['status'], ['ISSUED', 'REJECTED'], true)
+            && !($allowDraft && $document['status'] === 'DRAFT')) {
+            throw new InvalidArgumentException('Prima rendi emesso il documento; allo SdI non possono essere inviate bozze.');
+        }
+        $customer = $this->row('SELECT * FROM customers WHERE id = ? AND organization_id = ?', [(int) $document['counterparty_id'], $this->organizationId]);
+        if (!$customer) {
+            throw new InvalidArgumentException('Cliente della fattura non disponibile.');
+        }
+        $recipientCode = strtoupper(trim((string) ($customer['sdi_code'] ?? '')));
+        if (strlen($recipientCode) === 6) {
+            throw new InvalidArgumentException('Invio verso PA non ancora attivo: il codice destinatario indicato è un codice ufficio di 6 caratteri.');
+        }
+        if ($recipientCode !== '' && !preg_match('/^[A-Z0-9]{7}$/', $recipientCode)) {
+            throw new InvalidArgumentException('Per i privati il codice destinatario deve contenere esattamente 7 caratteri alfanumerici.');
+        }
     }
 
     private function applyDocumentStatus(int $documentId, string $status): void

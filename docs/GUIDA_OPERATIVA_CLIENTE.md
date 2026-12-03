@@ -303,6 +303,8 @@ Percorso: **Vendite - Fatture attive**.
 
 L'emissione genera la registrazione contabile, il movimento IVA e la partita cliente se gli automatismi sono configurati. Prima dell'emissione correggere eventuali dati errati nel documento.
 
+Dall’elenco **Fatture attive**, la colonna **Trasmissione SdI** permette di scegliere **Emetti e invia allo SdI** per una bozza controllata o **Invia allo SdI** per una fattura già emessa. La conferma esplicita quali operazioni verranno eseguite. Dopo l’invio, la colonna mostra l’ultimo esito noto e, quando disponibile, l’identificativo SdI. Usa **Aggiorna stato SdI** per verificare l’esito o apri lo stato per i dettagli. «Preso in carico» non equivale a «Consegnato».
+
 ### 8.5 Note di credito
 
 Percorso: **Vendite - Note di credito**.
