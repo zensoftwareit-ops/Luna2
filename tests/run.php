@@ -791,6 +791,23 @@ $assert(!preg_match('/\bcurl_|file_get_contents\s*\(\s*\$baseUrl|new\s+(?:Client
 $endpointView = (string) file_get_contents($base . '/views/settings/endpoints.php');
 $assert(str_contains($endpointView, 'endpoint_id=') && str_contains($endpointView, 'name="id"'), 'Le configurazioni endpoint devono poter essere modificate e disattivate.');
 $einvoiceService = (string) file_get_contents($base . '/app/Service/EinvoiceService.php');
+$fatturaPaClass = new ReflectionClass(\Luna\Service\FatturaPaService::class);
+$xmlGenerator = $fatturaPaClass->newInstanceWithoutConstructor();
+$sdiProgressive = $fatturaPaClass->getMethod('progressive');
+$firstAttempt = $sdiProgressive->invoke($xmlGenerator, 174, 1);
+$secondAttempt = $sdiProgressive->invoke($xmlGenerator, 174, 2);
+$assert($firstAttempt === '004U1' && $secondAttempt === '004U2'
+    && $sdiProgressive->invoke($xmlGenerator, 175, 1) !== $firstAttempt
+    && $sdiProgressive->invoke($xmlGenerator, 36 ** 4 - 1, 35) === 'ZZZZZ',
+    'Il nome file SdI deve avere un progressivo alfanumerico di cinque caratteri, distinto per documento e per tentativo.');
+foreach ([[0, 1], [36 ** 4, 1], [174, 0], [174, 36]] as [$fileDocumentId, $fileAttempt]) {
+    try {
+        $sdiProgressive->invoke($xmlGenerator, $fileDocumentId, $fileAttempt);
+        $assert(false, 'Un progressivo fuori intervallo non va troncato o riutilizzato.');
+    } catch (InvalidArgumentException) {
+        $assert(true, '');
+    }
+}
 $inboundInvoiceService = (string) file_get_contents($base . '/app/Service/InboundInvoiceService.php');
 $documentView = (string) file_get_contents($base . '/views/documents/view.php');
 $assert(str_contains($einvoiceService, "strlen(\$recipientCode) === 6") && str_contains($einvoiceService, 'Invio verso PA non ancora attivo'), 'L’invio PA deve essere bloccato tecnicamente nel gestionale.');

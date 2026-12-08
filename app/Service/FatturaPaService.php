@@ -182,9 +182,14 @@ final class FatturaPaService
 
     private function progressive(int $documentId, int $attempt): string
     {
-        $document = str_pad(substr(strtoupper(base_convert((string) $documentId, 10, 36)), -7), 7, '0', STR_PAD_LEFT);
-        $attempt = max(1, $attempt);
-        $sequence = str_pad(substr(strtoupper(base_convert((string) $attempt, 10, 36)), -2), 2, '0', STR_PAD_LEFT);
+        // Il suffisso del nome file SdI ammette al massimo cinque caratteri.
+        // Quattro cifre base 36 identificano il documento, una identifica il tentativo.
+        // Non troncare i valori: causerebbe collisioni con file già trasmessi.
+        if ($documentId < 1 || $documentId >= 36 ** 4 || $attempt < 1 || $attempt >= 36) {
+            throw new InvalidArgumentException('Progressivo del file SdI fuori intervallo. Nessun file è stato generato.');
+        }
+        $document = str_pad(strtoupper(base_convert((string) $documentId, 10, 36)), 4, '0', STR_PAD_LEFT);
+        $sequence = strtoupper(base_convert((string) $attempt, 10, 36));
         return $document . $sequence;
     }
 
