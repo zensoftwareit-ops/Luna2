@@ -11,6 +11,8 @@ use Luna\Service\ImportService;
 use Luna\Service\PartyLedgerService;
 use Luna\Service\TabularExportService;
 use Luna\Service\VatService;
+use Luna\Service\VatComplianceService;
+use Luna\Service\VatRegisterSummary;
 
 $db = new PDO('mysql:host=127.0.0.1;port=33317;charset=utf8mb4', 'root', '', [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -36,6 +38,94 @@ foreach (glob($base . '/database/migrations/*.sql') as $file) {
     }
 }
 $assert(true, 'All migrations on MariaDB');
+$lipeOrg = $add('organizations', ['business_name' => 'LIPE collaudo']);
+$lipeOther = $add('organizations', ['business_name' => 'LIPE altra azienda']);
+$lipeUser = $add('users', ['organization_id' => $lipeOrg, 'name' => 'LIPE test', 'email' => 'lipe-test@example.invalid', 'password_hash' => 'test-only', 'role' => 'OWNER']);
+$add('accounting_settings', ['organization_id' => $lipeOrg, 'vat_periodicity' => 'MONTHLY']);
+$lipeVat = new VatService($db, $lipeOrg, $lipeUser);
+$lipeService = new VatComplianceService($db, $lipeOrg, $lipeUser);
+$lipeMove = static function (string $code, float $base, float $tax, float $due, float $deductible, array $extras = []) use ($add, $lipeOrg): int {
+    return $add('vat_movements', $extras + [
+        'organization_id' => $lipeOrg, 'register_type' => 'PURCHASES', 'source_type' => 'MANUAL',
+        'period_year' => 2031, 'period_month' => 1, 'movement_date' => '2031-01-15', 'vat_code' => $code,
+        'vat_rate' => $tax ? 22 : 0, 'vat_amount' => $tax, 'vat_due_amount' => $due,
+        'taxable_amount' => $base, 'deductible_vat' => $deductible, 'document_fiscal_type' => 'TD01',
+        'vat_description' => 'Test ' . $code, 'deductibility_percent' => $tax ? $deductible / $tax * 100 : 0,
+    ]);
+};
+// Due aliquote identiche con condizioni diverse sullo stesso articolo; un terzo articolo è indetraibile.
+$lipeMove('D100', 1000, 220, 0, 220); $lipeMove('D100', 1000, 220, 0, 88);
+$lipeMove('D000', 1000, 220, 0, 0);
+$lipeMove('ART15', 50, 0, 0, 0, ['vat_nature' => 'N1']);
+$lipeMove('ESENTE', 200, 0, 0, 0, ['vat_nature' => 'N4']);
+$lipeMove('ESENTE-B', 1, 0, 0, 0, ['vat_nature' => 'N4']);
+$lipeMove('NONIMP', 300, 0, 0, 0, ['operation_type' => 'NON_TAXABLE']);
+$lipeSupplier = $add('suppliers', ['organization_id' => $lipeOrg, 'business_name' => 'Intra test']);
+$lipeOriginal = $add('documents', ['organization_id' => $lipeOrg, 'number' => 'INTRA-1', 'document_type' => 'PURCHASE_INVOICE',
+    'fiscal_year' => 2031, 'document_date' => '2031-01-15', 'counterparty_name' => 'Intra test', 'counterparty_type' => 'SUPPLIER', 'counterparty_id' => $lipeSupplier]);
+$lipeMove('INTRA', 400, 88, 0, 88, ['document_id' => $lipeOriginal, 'operation_type' => 'INTRA_EU']);
+$lipeMove('INT', 400, 88, 88, 0, ['document_id' => $lipeOriginal, 'register_type' => 'SALES', 'document_fiscal_type' => 'TD18']);
+$lipeMove('RC', 100, 22, 0, 22, ['document_id' => $lipeOriginal, 'operation_type' => 'REVERSE_CHARGE']);
+$lipeMove('RC-INT', 100, 22, 22, 0, ['document_id' => $lipeOriginal, 'register_type' => 'SALES', 'document_fiscal_type' => 'TD16']);
+$lipeMove('D100', 100, 22, 0, 22, ['document_fiscal_type' => 'TD04']);
+$lipeMove('DIFF', 80, 17.60, 0, 17.60, ['collectability' => 'DEFERRED']);
+$lipeMove('ATT', 2000, 440, 440, 0, ['register_type' => 'SALES', 'source_type' => 'DATEV_PDF']);
+$lipeMove('ATT', 2000, 440, 440, 0, ['register_type' => 'SALES', 'source_type' => 'DOCUMENT']);
+$lipeMove('SPLIT', 100, 22, 0, 0, ['register_type' => 'SALES', 'collectability' => 'SPLIT']);
+$lipeMove('IGNOTO', .01, 0, 0, 0);
+$lipeMove('IGNOTO', 9000, 0, 0, 0, ['organization_id' => $lipeOther]);
+$lipeMove('D100', 10, 2.2, 0, 2.2, ['period_year' => 2030, 'movement_date' => '2030-01-15']);
+foreach (['D100','D000','ESENTE','ESENTE-B','NONIMP','INTRA','RC','DIFF','ATT','SPLIT','ART15'] as $lipeCode) {
+    $lipeService->saveLipeClassification(2031, ['vat_code' => $lipeCode, 'active_treatment' => 'INCLUDE',
+        'passive_treatment' => $lipeCode === 'ART15' ? 'EXCLUDE' : 'INCLUDE', 'reason' => 'Classificazione fixture indipendente']);
+}
+$lipeSettlements = [];
+foreach ([1, 2, 3] as $month) {
+    $lipeSettlements[$month] = $lipeVat->calculateSettlement(['period_type' => 'MONTHLY', 'period_year' => 2031, 'period_number' => $month, 'previous_credit' => '0']);
+}
+$lipeVat->updateSettlementStatus($lipeSettlements[1], 'SUBMITTED');
+$januarySettlement = $db->query('SELECT * FROM vat_settlements WHERE id = ' . $lipeSettlements[1])->fetch();
+$lipeLoad = static function (int $id) use ($db): array {
+    $row = $db->query('SELECT * FROM lipe_communications WHERE id = ' . $id)->fetch();
+    return [json_decode($row['payload_json'], true, 512, JSON_THROW_ON_ERROR), json_decode($row['validation_json'], true, 512, JSON_THROW_ON_ERROR)];
+};
+$lipeId = $lipeService->generateLipe(2031, 1);
+[$lipePayload, $lipeChecks] = $lipeLoad($lipeId);
+$lipeJanuary = $lipePayload['months'][0];
+$assert($lipeJanuary['active_operations'] == 2100 && $lipeJanuary['passive_operations'] == 3981
+    && $lipeJanuary['vat_due'] == 550 && $lipeJanuary['vat_credit'] == 396, 'LIPE mensile: VP2 2100; VP3 3981; VP4 550; VP5 396');
+$assert($januarySettlement === $db->query('SELECT * FROM vat_settlements WHERE id = ' . $lipeSettlements[1])->fetch(),
+    'La generazione LIPE non modifica la liquidazione definitiva');
+$assert(!$lipeChecks['valid'] && count($lipeChecks['errors']) === 1 && str_contains($lipeChecks['errors'][0], 'IGNOTO'),
+    'Solo l’articolo ignoto blocca la validazione: la riconciliazione VP4/VP5 quadra');
+$lockRejected = false;
+try { $lipeService->changeStatus('lipe_communications', $lipeId, 'LOCKED'); }
+catch (RuntimeException) { $lockRejected = true; }
+$assert($lockRejected, 'Classificazione incompleta non è bloccabile');
+foreach ($lipePayload['article_details'] as $line) {
+    $assert(abs($line['registered'] - $line['included'] - $line['excluded'] - $line['unclassified']) < .005, 'Quadratura per articolo LIPE');
+}
+$list = $db->query("SELECT * FROM vat_movements WHERE organization_id = {$lipeOrg} AND period_year = 2031 AND vat_code IN ('D100','D000','ESENTE','ESENTE-B')")->fetchAll();
+$registerDetail = VatRegisterSummary::summarize($list);
+$assert(count($registerDetail) === 5 && array_sum(array_column($registerDetail,'deductible_vat')) == 286
+    && array_sum(array_column($registerDetail,'non_deductible_vat')) == 352, 'Detraibilità 0/40/100, stesso articolo e stessa natura restano separati; nota -22');
+$lipeService->saveLipeClassification(2031, ['vat_code' => 'IGNOTO', 'active_treatment' => 'REVIEW', 'passive_treatment' => 'INCLUDE', 'reason' => 'Verificato nel collaudo']);
+$lipeService->saveAdjustment(['fiscal_year' => 2031, 'period_month' => 2, 'adjustment_type' => 'ROUNDING',
+    'description' => 'Arrotondamento test indipendente', 'vat_debit_delta' => '0.02', 'approved' => 1]);
+$db->exec("UPDATE accounting_settings SET vat_periodicity = 'QUARTERLY' WHERE organization_id = {$lipeOrg}");
+$lipeVat->calculateSettlement(['period_type' => 'QUARTERLY', 'period_year' => 2031, 'period_number' => 1, 'previous_credit' => '0']);
+[$lipePayload, $lipeChecks] = $lipeLoad($lipeService->generateLipe(2031, 1));
+$assert($lipeChecks['valid'] && $lipePayload['months'][0]['passive_operations'] == 3981.01
+    && $lipePayload['months'][1]['vat_due'] == .02, 'Quadratura trimestrale, centesimo classificato e rettifica del mese seguente');
+$lipePdf = (new TabularExportService())->lipePdfContent(
+    ['fiscal_year' => 2031, 'quarter_number' => 1, 'status' => 'DRAFT'], $lipePayload, $lipeChecks
+);
+$assert(str_starts_with($lipePdf, '%PDF-'), 'PDF LIPE generato da snapshot con dettaglio per articolo');
+$lipeService->changeStatus('lipe_communications', $lipeId, 'LOCKED');
+$regenerationRejected = false;
+try { $lipeService->generateLipe(2031, 1); }
+catch (RuntimeException) { $regenerationRejected = true; }
+$assert($regenerationRejected && $lipeLoad($lipeId) === [$lipePayload, $lipeChecks], 'Prospetto definitivo invariato');
 $org = $add('organizations', ['business_name' => 'Società test stampe fiscali S.r.l.', 'vat_number' => '01234567890',
     'tax_code' => '01234567890', 'address' => 'Via dei Controlli 15', 'postal_code' => '20100', 'city' => 'Milano', 'province' => 'MI']);
 $other = $add('organizations', ['business_name' => 'OTHER TENANT']);

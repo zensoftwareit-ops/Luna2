@@ -549,7 +549,7 @@ final class AccountingController extends BaseController
                 'vat_amount' => $item['vat_amount'],
                 'vat_due_amount' => $item['vat_due_amount'],
                 'deductible_vat' => $item['deductible_vat'],
-            ];
+            ] + $item;
         }
         $this->exporter()->stream($format, 'Registro IVA ' . $register, [
             ['key' => 'movement_date', 'label' => 'Data', 'type' => 'date'],
@@ -569,6 +569,12 @@ final class AccountingController extends BaseController
             ['key' => 'vat_amount', 'label' => 'IVA', 'type' => 'money'],
             ['key' => 'vat_due_amount', 'label' => 'IVA dovuta', 'type' => 'money'],
             ['key' => 'deductible_vat', 'label' => 'IVA detraibile', 'type' => 'money'],
+            ['key' => 'deductibility_percent', 'label' => 'Detraibilità %', 'type' => 'decimal'],
+            ['key' => 'non_deductible_vat', 'label' => 'IVA indetraibile', 'type' => 'money'],
+            ['key' => 'operation_total', 'label' => 'Totale operazione', 'type' => 'money'],
+            ['key' => 'purchase_classification', 'label' => 'Classificazione acquisto'],
+            ['key' => 'operation_type', 'label' => 'Trattamento'],
+            ['key' => 'collectability', 'label' => 'Esigibilità'],
         ], $rows, array_filter(['Registro' => $register, 'Anno' => (string) $year, 'Mese' => (string) $month, 'Ricerca' => $search]), Auth::organizationName(), 'registro-iva-' . strtolower($register));
     }
 
@@ -812,7 +818,7 @@ final class AccountingController extends BaseController
                        COALESCE(m.vat_code, \'N/D\') AS vat_code, COALESCE(m.vat_description, m.vat_code, \'N/D\') AS vat_description,
                        m.vat_rate, m.vat_nature, m.vat_legal_reference,
                        m.taxable_amount, m.vat_amount, m.vat_due_amount, m.deductible_vat, m.deductibility_percent,
-                       m.operation_type, m.collectability, m.vat_register_id,
+                       m.operation_type, m.collectability, m.vat_register_id, m.register_type, m.purchase_classification,
                        COALESCE(NULLIF(m.document_fiscal_type,\'\'), NULLIF(d.fatturapa_type,\'\'), \'TD01\') AS document_fiscal_type,
                         COALESCE(d.number, m.document_reference) AS document_reference,
                         COALESCE(d.document_date, m.document_reference_date) AS document_reference_date,
@@ -845,45 +851,16 @@ final class AccountingController extends BaseController
         $sql .= ' ORDER BY m.movement_date, m.id';
         $statement = $this->db->prepare($sql);
         $statement->execute($params);
-        return [$statement->fetchAll(), $register, $year, $month, $search];
+        $rows = array_map(static function (array $row): array {
+            if ($row['register_type'] !== 'PURCHASES') $row['deductibility_percent'] = null;
+            return $row + \Luna\Service\VatRegisterSummary::amounts($row);
+        }, $statement->fetchAll());
+        return [$rows, $register, $year, $month, $search];
     }
 
     private function vatSummary(array $movements): array
     {
-        $summary = [];
-        foreach ($movements as $movement) {
-            $code = (string) ($movement['vat_code'] ?: 'N/D');
-            $description = (string) ($movement['vat_description'] ?? $code);
-            $rate = round((float) ($movement['vat_rate'] ?? 0), 2);
-            $nature = (string) ($movement['vat_nature'] ?? '');
-            $legalReference = (string) ($movement['vat_legal_reference'] ?? '');
-            $key = $code . '|' . $description . '|' . number_format($rate, 2, '.', '') . '|' . $nature . '|' . $legalReference;
-            if (!isset($summary[$key])) {
-                $summary[$key] = [
-                    'vat_code' => $code,
-                    'vat_description' => $description,
-                    'vat_rate' => $rate,
-                    'vat_nature' => $nature,
-                    'vat_legal_reference' => $legalReference,
-                    'taxable_amount' => 0.0,
-                    'vat_amount' => 0.0,
-                    'vat_due_amount' => 0.0,
-                    'deductible_vat' => 0.0,
-                ];
-            }
-            $sign = in_array(strtoupper((string) ($movement['document_fiscal_type'] ?? '')), ['TD04','TD08'], true) ? -1 : 1;
-            foreach (['taxable_amount', 'vat_amount', 'vat_due_amount', 'deductible_vat'] as $amount) {
-                $summary[$key][$amount] += (float) ($movement[$amount] ?? 0) * $sign;
-            }
-        }
-        foreach ($summary as &$row) {
-            foreach (['taxable_amount', 'vat_amount', 'vat_due_amount', 'deductible_vat'] as $amount) {
-                $row[$amount] = round($row[$amount], 2);
-            }
-        }
-        unset($row);
-        uasort($summary, static fn (array $a, array $b): int => [$a['vat_code'], $a['vat_rate'], $a['vat_nature'], $a['vat_legal_reference']] <=> [$b['vat_code'], $b['vat_rate'], $b['vat_nature'], $b['vat_legal_reference']]);
-        return array_values($summary);
+        return \Luna\Service\VatRegisterSummary::summarize($movements);
     }
 
     private function exporter(): TabularExportService

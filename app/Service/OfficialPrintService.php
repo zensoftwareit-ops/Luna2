@@ -462,14 +462,18 @@ final class OfficialPrintService
                 default => "m.register_type = 'CORRISPETTIVI'",
             };
             [$columns, $rows] = $this->query(
-                ['Data registrazione', 'Protocollo', 'Controparte', 'Codice IVA', 'Articolo IVA', 'Aliquota %', 'Natura', 'Riferimento normativo', 'Imponibile', 'IVA', 'IVA dovuta', 'IVA detraibile', 'Registro / sezione', 'Documento / data', 'Competenza IVA', 'Origine / integrazione'],
+                ['Data registrazione', 'Protocollo', 'Controparte', 'Codice IVA', 'Articolo IVA', 'Aliquota %', 'Natura', 'Riferimento normativo', 'Imponibile', 'IVA', 'IVA dovuta', 'IVA detraibile', 'Registro / sezione', 'Documento / data', 'Competenza IVA', 'Origine / integrazione', 'Detraibilità %', 'IVA indetraibile', 'Totale operazione'],
                 "SELECT m.movement_date, m.protocol_number, m.counterparty_name, COALESCE(m.vat_code, 'N/D'),
                         COALESCE(m.vat_description, m.vat_code, 'N/D'), m.vat_rate, m.vat_nature, m.vat_legal_reference,
                         m.taxable_amount, m.vat_amount, m.vat_due_amount, m.deductible_vat,
                         CONCAT(m.register_type, ' / ', COALESCE(r.code, 'UNICO')),
                         CONCAT(COALESCE(d.number, m.document_reference, ''), ' / ', COALESCE(d.document_date, m.document_reference_date, '')),
                         CONCAT(m.period_year, '-', LPAD(m.period_month, 2, '0')),
-                        CONCAT('ID ', m.id, ' ', COALESCE(m.document_fiscal_type,d.fatturapa_type,''), ' ', m.operation_type, ' Orig.: ', COALESCE(src.number,''))
+                        CONCAT('ID ', m.id, ' ', COALESCE(m.document_fiscal_type,d.fatturapa_type,''), ' ', m.operation_type, ' Orig.: ', COALESCE(src.number,'')),
+                        CASE WHEN m.register_type = 'PURCHASES' THEN m.deductibility_percent ELSE NULL END,
+                        CASE WHEN m.register_type = 'PURCHASES' THEN m.vat_amount - m.deductible_vat ELSE NULL END,
+                        m.taxable_amount + m.vat_amount, m.register_type, m.operation_type, m.collectability, m.purchase_classification,
+                        COALESCE(NULLIF(m.document_fiscal_type,''), NULLIF(d.fatturapa_type,''), 'TD01')
                  FROM vat_movements m
                  LEFT JOIN documents d ON d.id = m.document_id AND d.organization_id = m.organization_id
                  LEFT JOIN documents src ON src.id = d.source_document_id AND src.organization_id = m.organization_id
@@ -478,25 +482,29 @@ final class OfficialPrintService
                  ORDER BY m.movement_date, m.protocol_number, m.id",
                 [$this->organizationId, $from, $to],
             );
-            $summary = [];
-            foreach ($rows as $row) {
+            $movements = [];
+            foreach ($rows as &$row) {
                 if (($row[13] === '' || str_starts_with($row[13], ' / ') || str_ends_with($row[13], ' / ')) && $type !== 'VAT_CORRISPETTIVI') { $this->issues[] = 'Estremi documento mancanti per movimento ' . $row[15]; }
                 if (trim((string) $row[2]) === '' && $type !== 'VAT_CORRISPETTIVI') { $this->issues[] = 'Controparte mancante: ' . $row[15]; }
                 if ((float) $row[5] == 0 && (float) $row[8] != 0 && empty($row[6]) && empty($row[7])) {
                     $this->issues[] = 'Operazione senza aliquota: specificare natura o riferimento normativo (' . $row[15] . ').';
                 }
-                $key = $row[12] . '|' . ($row[3] ?? 'N/D') . '|' . ($row[4] ?? '') . '|' . ($row[5] ?? 0) . '|' . ($row[6] ?? '') . '|' . ($row[7] ?? '');
-                if (!isset($summary[$key])) {
-                    $summary[$key] = ['', 'RIEPILOGO', '', $row[3], $row[4], $row[5], $row[6], $row[7], 0.0, 0.0, 0.0, 0.0, $row[12], '', '', ''];
-                }
-                $sign = str_contains((string) ($row[15] ?? ''), ' TD04 ')
-                    || str_contains((string) ($row[15] ?? ''), ' TD08 ') ? -1 : 1;
-                foreach ([8, 9, 10, 11] as $index) {
-                    $summary[$key][$index] += (float) ($row[$index] ?? 0) * $sign;
-                }
+                $movements[] = array_combine(
+                    ['vat_code','vat_description','vat_rate','vat_nature','vat_legal_reference','taxable_amount','vat_amount',
+                     'vat_due_amount','deductible_vat','register_code','deductibility_percent','register_type','operation_type',
+                     'collectability','purchase_classification','document_fiscal_type'],
+                    [...array_slice($row, 3, 10), $row[16], ...array_slice($row, 19, 5)],
+                );
+                $row[15] .= ' · ' . $row[21] . ' · ' . $row[22];
+                $row = array_slice($row, 0, count($columns));
             }
-            foreach ($summary as $total) {
-                $rows[] = $total;
+            unset($row);
+            foreach (VatRegisterSummary::summarize($movements) as $total) {
+                $rows[] = ['', 'RIEPILOGO', '', $total['vat_code'], $total['vat_description'], $total['vat_rate'], $total['vat_nature'],
+                    $total['vat_legal_reference'], $total['taxable_amount'], $total['vat_amount'], $total['vat_due_amount'],
+                    $total['deductible_vat'], $total['register_code'], '', '',
+                    implode(' · ', [$total['operation_type'], $total['collectability'], $total['purchase_classification']]),
+                    $total['deductibility_percent'], $total['non_deductible_vat'], $total['operation_total']];
             }
             return [$columns, $rows];
         }

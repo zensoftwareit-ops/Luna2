@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Luna\Core\Auth;
 use Luna\Service\AssetService;
 use Luna\Service\ClosingService;
+use Luna\Service\LipeArticleSummary;
 use Luna\Service\TabularExportService;
 use Luna\Service\VatComplianceService;
 use RuntimeException;
@@ -28,6 +29,7 @@ final class ComplianceController extends BaseController
         $periodEnd = $periodStart->modify('+1 year -1 day');
         $adjustments = $this->query('SELECT * FROM vat_adjustments WHERE organization_id = ? AND fiscal_year = ? ORDER BY period_month, id', [$organizationId, $year]);
         $lipe = $this->query('SELECT * FROM lipe_communications WHERE organization_id = ? AND fiscal_year = ? ORDER BY quarter_number', [$organizationId, $year]);
+        $lipeClassifications = $this->query('SELECT * FROM lipe_article_classifications WHERE organization_id = ? AND fiscal_year = ? ORDER BY vat_code', [$organizationId, $year]);
         $annual = $this->query('SELECT * FROM vat_annual_summaries WHERE organization_id = ? AND fiscal_year = ?', [$organizationId, $year]);
         $closingRuns = $this->query('SELECT * FROM accounting_closing_runs WHERE organization_id = ? ORDER BY fiscal_year DESC LIMIT 10', [$organizationId]);
         $schedules = $this->query(
@@ -74,7 +76,7 @@ final class ComplianceController extends BaseController
         }
         unset($row);
         $this->view->render('accounting/compliance', compact(
-            'year', 'adjustments', 'lipe', 'annual', 'closingRuns', 'schedules', 'categories', 'assets',
+            'year', 'adjustments', 'lipe', 'lipeClassifications', 'annual', 'closingRuns', 'schedules', 'categories', 'assets',
             'depreciations', 'accounts', 'statements', 'statementTotals', 'periodStart', 'periodEnd', 'registerYears',
             'suppliers', 'purchaseDocuments'
         ) + ['title' => 'Adempimenti e chiusure']);
@@ -82,6 +84,21 @@ final class ComplianceController extends BaseController
 
     public function vatAdjustment(): never { $this->perform(fn (): int => $this->vat()->saveAdjustment($_POST), 'Rettifica IVA salvata.', 'CREATE', 'vat_adjustments'); }
     public function generateLipe(): never { $this->perform(fn (): int => $this->vat()->generateLipe((int) ($_POST['year'] ?? 0), (int) ($_POST['quarter'] ?? 0)), 'Prospetto LIPE di raccordo rigenerato.', 'GENERATE', 'lipe_communications'); }
+    public function saveLipeClassification(): never
+    {
+        $this->authorize();
+        $year = (int) ($_POST['year'] ?? 0);
+        $path = '/accounting/compliance?year=' . $year;
+        try {
+            $this->vat()->saveLipeClassification($year, $_POST);
+            $this->audit('LIPE_CLASSIFICATION', 'lipe_article_classifications', (string) $_POST['vat_code'], [
+                'year' => $year, 'vp2' => $_POST['active_treatment'], 'vp3' => $_POST['passive_treatment'], 'reason' => $_POST['reason'],
+            ]);
+        } catch (InvalidArgumentException $exception) {
+            $this->redirect($path, $exception->getMessage(), 'error');
+        }
+        $this->redirect($path, 'Classificazione salvata. Rigenera il raccordo in bozza per applicarla.');
+    }
     public function exportLipe(string $id, string $format): never
     {
         $this->authorize();
@@ -102,6 +119,9 @@ final class ComplianceController extends BaseController
         }
         $validation = json_decode((string) $lipe['validation_json'], true);
         $validation = is_array($validation) ? $validation : ['valid' => false, 'errors' => ['Validazione non leggibile.']];
+        if (empty($payload['article_detail_version'])) {
+            $validation = ['valid' => false, 'errors' => ['Prospetto storico: classificazione per articolo non verificata.']];
+        }
         if (strtolower($format) === 'pdf') {
             $this->exporter()->streamLipePdf($lipe, $payload, $validation);
         }
@@ -175,6 +195,9 @@ final class ComplianceController extends BaseController
             ];
         }
 
+        foreach ((array) ($payload['article_details'] ?? []) as $detail) {
+            $exportRows[] = $baseExport + ['section' => 'Dettaglio articoli IVA'] + $detail;
+        }
         $this->exporter()->stream(
             $format,
             'Raccordo LIPE T' . (int) $lipe['quarter_number'] . ' - ' . (int) $lipe['fiscal_year'],
@@ -208,6 +231,9 @@ final class ComplianceController extends BaseController
                 ['key' => 'excluded_document_vat_debit', 'label' => 'IVA debito esclusa', 'type' => 'money'],
                 ['key' => 'excluded_document_vat_credit', 'label' => 'IVA credito esclusa', 'type' => 'money'],
                 ['key' => 'excluded_document_purchase_vat', 'label' => 'IVA acquisti esclusa', 'type' => 'money'],
+                ...array_map(static fn (string $key, string $label): array => [
+                    'key' => $key, 'label' => $label, 'type' => in_array($key, LipeArticleSummary::AMOUNTS, true) ? 'money' : 'text',
+                ], array_keys(LipeArticleSummary::COLUMNS), array_values(LipeArticleSummary::COLUMNS)),
             ],
             $exportRows,
             [

@@ -467,6 +467,7 @@ final class TabularExportService
             . '<h2>Liquidazioni collegate</h2><table class="data settlements"><thead><tr><th>Periodo</th><th>Tipo</th><th>IVA a debito</th><th>IVA a credito</th><th>Credito precedente</th><th>Interessi</th><th>Saldo</th><th>Stato</th><th>Scadenza</th><th>Pagamento</th><th>Riferimenti e note</th></tr></thead><tbody>'
             . $settlementRows . '</tbody></table><h2>Controlli di riconciliazione</h2><table class="data"><thead><tr><th>Periodo</th><th>Fonte prioritaria</th><th>Righe XML escluse</th><th>IVA debito esclusa</th><th>IVA credito esclusa</th><th>IVA acquisti esclusa</th><th>Calcolata il</th></tr></thead><tbody>'
             . $reconciliationRows . '</tbody></table><div class="validation"><strong>Controllo:</strong> ' . $escape($validationText) . '</div>'
+            . $this->lipeArticleHtml((array) ($payload['article_details'] ?? []))
             . '<footer>Luna2 · Raccordo LIPE · Generato il ' . date('d/m/Y H:i') . '</footer></body></html>';
         $options = new Options();
         $options->set('isRemoteEnabled', false);
@@ -479,6 +480,25 @@ final class TabularExportService
         $canvas->page_text($canvas->get_width() - 88, $canvas->get_height() - 18, 'Pagina {PAGE_NUM} / {PAGE_COUNT}',
             $pdf->getFontMetrics()->getFont('DejaVu Sans'), 7, [0.39, 0.45, 0.55]);
         return $pdf->output();
+    }
+
+    private function lipeArticleHtml(array $details): string
+    {
+        if ($details === []) return '';
+        $e = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $html = '<h2>Dettaglio articoli IVA · VP2 / VP3</h2><table class="data"><thead><tr>';
+        foreach (LipeArticleSummary::COLUMNS as $label) $html .= '<th>' . $e($label) . '</th>';
+        $html .= '</tr></thead><tbody>';
+        foreach ($details as $detail) {
+            $html .= '<tr>';
+            foreach (LipeArticleSummary::COLUMNS as $key => $label) {
+                $number = in_array($key, LipeArticleSummary::AMOUNTS, true);
+                $html .= ($number ? '<td class="num">' : '<td>') . $e($number
+                    ? number_format((float) $detail[$key], 2, ',', '.') : $detail[$key]) . '</td>';
+            }
+            $html .= '</tr>';
+        }
+        return $html . '</tbody></table>';
     }
 
     public function streamLipeXlsx(array $lipe, array $payload, array $validation): never
@@ -614,6 +634,27 @@ final class TabularExportService
         $sheet->getPageSetup()->setPrintArea("A1:{$lastColumn}{$lastRow}");
         $sheet->setShowGridlines(false);
         $book->getProperties()->setCreator('Luna2')->setCompany($this->organizationLabel())->setTitle('Raccordo LIPE');
+        if (!empty($payload['article_detail_version'])) {
+            $detailSheet = $book->createSheet()->setTitle('Articoli IVA');
+            $detailSheet->fromArray(array_values(LipeArticleSummary::COLUMNS), null, 'A1');
+            foreach ((array) ($payload['article_details'] ?? []) as $index => $detail) {
+                foreach (array_keys(LipeArticleSummary::COLUMNS) as $columnIndex => $key) {
+                    $cell = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($columnIndex + 1) . ($index + 2);
+                    if (in_array($key, LipeArticleSummary::AMOUNTS, true)) {
+                        $detailSheet->setCellValue($cell, (float) $detail[$key]);
+                    } else {
+                        $detailSheet->setCellValueExplicit($cell, (string) $detail[$key], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                    }
+                }
+            }
+            $last = max(2, $detailSheet->getHighestRow());
+            $detailSheet->getStyle("E2:K{$last}")->getNumberFormat()->setFormatCode('#,##0.00');
+            $detailSheet->getStyle('A1:L1')->getFont()->setBold(true);
+            foreach (['A'=>9,'B'=>10,'C'=>14,'D'=>32,'E'=>23,'F'=>22,'G'=>22,'H'=>19,'I'=>17,'J'=>17,'K'=>18,'L'=>56] as $col => $width) {
+                $detailSheet->getColumnDimension($col)->setWidth($width);
+            }
+            $detailSheet->setAutoFilter("A1:L{$last}")->freezePane('E2');
+        }
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="' . $this->filename('raccordo-lipe-' . $lipe['fiscal_year'] . '-t' . $lipe['quarter_number']) . '.xlsx"');
         header('Cache-Control: private, no-store, max-age=0');

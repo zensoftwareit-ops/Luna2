@@ -7,6 +7,7 @@ namespace Luna\Service;
 use InvalidArgumentException;
 use PDO;
 use RuntimeException;
+use Throwable;
 
 final class VatComplianceService
 {
@@ -52,13 +53,26 @@ final class VatComplianceService
         if ($year < 2000 || $year > 2200 || $quarter < 1 || $quarter > 4) {
             throw new InvalidArgumentException('Periodo LIPE non valido.');
         }
+        $this->db->beginTransaction();
+        try {
+            $id = $this->buildLipe($year, $quarter);
+            $this->db->commit();
+            return $id;
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $exception;
+        }
+    }
+
+    private function buildLipe(int $year, int $quarter): int
+    {
         $existing = $this->db->prepare(
-            'SELECT id, status FROM lipe_communications WHERE organization_id = ? AND fiscal_year = ? AND quarter_number = ?'
+            'SELECT id, status FROM lipe_communications WHERE organization_id = ? AND fiscal_year = ? AND quarter_number = ? FOR UPDATE'
         );
         $existing->execute([$this->organizationId, $year, $quarter]);
         $current = $existing->fetch();
         if ($current && in_array($current['status'], ['LOCKED', 'EXPORTED'], true)) {
-            throw new RuntimeException('Il prospetto LIPE è bloccato: riaprilo prima di rigenerarlo.');
+            throw new RuntimeException('Il prospetto LIPE è bloccato o esportato: non è stato rigenerato.');
         }
         $monthFrom = (($quarter - 1) * 3) + 1;
         $monthTo = $quarter * 3;
@@ -81,6 +95,13 @@ final class VatComplianceService
         $settlements->execute([$this->organizationId, $year, $monthFrom, $monthTo, $quarter]);
         $settlementRows = $settlements->fetchAll();
         $errors = [];
+        $articleDetails = [];
+        foreach ($months as $month => &$summary) {
+            array_push($articleDetails, ...$summary['article_details']);
+            foreach ($summary['issues'] as $issue) $errors[] = sprintf('%02d/%d: %s', $month, $year, $issue);
+            unset($summary['article_details'], $summary['issues']);
+        }
+        unset($summary);
         $expected = $settings['vat_periodicity'] === 'MONTHLY' ? 3 : 1;
         $matching = array_values(array_filter($settlementRows, static fn (array $row): bool =>
             $row['period_type'] === ($expected === 3 ? 'MONTHLY' : 'QUARTERLY')));
@@ -90,6 +111,12 @@ final class VatComplianceService
         foreach ($matching as $row) {
             if (!in_array($row['status'], ['CALCULATED', 'SUBMITTED', 'PAID'], true)) {
                 $errors[] = 'La liquidazione del periodo ' . $row['period_number'] . ' non è calcolata.';
+                continue;
+            }
+            $periodMonths = $expected === 3 ? [$months[(int) $row['period_number']]] : $months;
+            if (abs(array_sum(array_column($periodMonths, 'vat_due')) - (float) $row['vat_debit']) >= .009
+                || abs(array_sum(array_column($periodMonths, 'vat_credit')) - (float) $row['vat_credit']) >= .009) {
+                $errors[] = 'VP4/VP5 non quadrano con la liquidazione del periodo ' . $row['period_number'] . '.';
             }
         }
         $payload = [
@@ -100,6 +127,8 @@ final class VatComplianceService
             'quarter' => $quarter,
             'periodicity' => $settings['vat_periodicity'],
             'months' => array_values($months),
+            'article_detail_version' => 1,
+            'article_details' => $articleDetails,
             'settlements' => $settlementRows,
             'generated_at' => date(DATE_ATOM),
             'warning' => 'Prospetto di raccordo da validare con il software di controllo dell’Agenzia delle Entrate prima di ogni invio.',
@@ -119,6 +148,30 @@ final class VatComplianceService
             $this->json($payload), $this->json($validation), $this->userId, $this->userId,
         ]);
         return $current ? (int) $current['id'] : (int) $this->db->lastInsertId();
+    }
+
+    public function saveLipeClassification(int $year, array $data): void
+    {
+        $code = trim((string) ($data['vat_code'] ?? ''));
+        $active = (string) ($data['active_treatment'] ?? '');
+        $passive = (string) ($data['passive_treatment'] ?? '');
+        $reason = trim((string) ($data['reason'] ?? ''));
+        if ($year < 2000 || $year > 2200 || $code === '' || $code === 'N/D' || mb_strlen($code) > 20
+            || !in_array($active, ['REVIEW','INCLUDE','EXCLUDE'], true) || !in_array($passive, ['REVIEW','INCLUDE','EXCLUDE'], true)
+            || $reason === '' || mb_strlen($reason) > 255) {
+            throw new InvalidArgumentException('Classificazione LIPE non valida: indicare articolo, criteri e motivazione.');
+        }
+        $article = $this->db->prepare(
+            'SELECT code FROM vat_codes WHERE organization_id = ? AND code = ?
+             UNION SELECT vat_code FROM vat_movements WHERE organization_id = ? AND period_year = ? AND vat_code = ? LIMIT 1'
+        );
+        $article->execute([$this->organizationId, $code, $this->organizationId, $year, $code]);
+        if ($article->fetchColumn() === false) throw new InvalidArgumentException('Codice IVA non presente per questa azienda.');
+        $this->db->prepare(
+            'INSERT INTO lipe_article_classifications (organization_id, fiscal_year, vat_code, active_treatment, passive_treatment, reason, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE active_treatment = VALUES(active_treatment),
+               passive_treatment = VALUES(passive_treatment), reason = VALUES(reason), updated_by = VALUES(updated_by), updated_at = NOW()'
+        )->execute([$this->organizationId, $year, $code, $active, $passive, $reason, $this->userId]);
     }
 
     public function generateAnnual(int $year): int
@@ -233,9 +286,14 @@ final class VatComplianceService
             throw new InvalidArgumentException('Stato del prospetto non valido.');
         }
         if (in_array($status, ['REVIEWED','LOCKED'], true)) {
-            $check = $this->db->prepare("SELECT validation_json FROM `{$table}` WHERE id = ? AND organization_id = ?");
+            $detail = $table === 'lipe_communications' ? ', payload_json' : '';
+            $check = $this->db->prepare("SELECT validation_json{$detail} FROM `{$table}` WHERE id = ? AND organization_id = ?");
             $check->execute([$id, $this->organizationId]);
-            $validation = json_decode((string) $check->fetchColumn(), true);
+            $snapshot = $check->fetch() ?: [];
+            $validation = json_decode((string) ($snapshot['validation_json'] ?? ''), true);
+            if ($table === 'lipe_communications' && empty(json_decode((string) ($snapshot['payload_json'] ?? ''), true)['article_detail_version'])) {
+                throw new RuntimeException('Prospetto storico senza classificazione per articolo: non è verificato con i nuovi criteri.');
+            }
             if (!is_array($validation) || empty($validation['valid'])) {
                 throw new RuntimeException('Il prospetto contiene anomalie e non può essere revisionato o bloccato.');
             }
@@ -245,10 +303,11 @@ final class VatComplianceService
             "UPDATE `{$table}` SET status = ?, reviewed_by = IF(? = 1, ?, reviewed_by),
              reviewed_at = IF(? = 1, NOW(), reviewed_at), updated_by = ?, updated_at = NOW()
              WHERE id = ? AND organization_id = ?"
+            . ($table === 'lipe_communications' ? " AND status NOT IN ('LOCKED','EXPORTED')" : '')
         );
         $statement->execute([$status, $reviewed ? 1 : 0, $this->userId, $reviewed ? 1 : 0, $this->userId, $id, $this->organizationId]);
         if ($statement->rowCount() === 0) {
-            throw new InvalidArgumentException('Prospetto non trovato.');
+            throw new InvalidArgumentException('Prospetto non trovato, invariato o già bloccato.');
         }
     }
 
@@ -256,8 +315,6 @@ final class VatComplianceService
     {
         $statement = $this->db->prepare(
             "SELECT
-                COALESCE(SUM(CASE WHEN register_type IN ('SALES','CORRISPETTIVI') THEN taxable_amount * CASE WHEN document_fiscal_type IN ('TD04','TD08') THEN -1 ELSE 1 END ELSE 0 END),0) AS active_operations,
-                COALESCE(SUM(CASE WHEN register_type = 'PURCHASES' THEN taxable_amount * CASE WHEN document_fiscal_type IN ('TD04','TD08') THEN -1 ELSE 1 END ELSE 0 END),0) AS passive_operations,
                 COALESCE(SUM(vat_due_amount * CASE WHEN document_fiscal_type IN ('TD04','TD08') THEN -1 ELSE 1 END),0) AS vat_due,
                 COALESCE(SUM(CASE WHEN register_type = 'PURCHASES' AND collectability NOT IN ('CASH','DEFERRED') THEN deductible_vat * CASE WHEN document_fiscal_type IN ('TD04','TD08') THEN -1 ELSE 1 END ELSE 0 END),0) AS vat_credit
              FROM vat_movements m WHERE organization_id = ? AND period_year = ? AND period_month = ? AND lipe_excluded = 0
@@ -272,6 +329,36 @@ final class VatComplianceService
         );
         $statement->execute([$this->organizationId, $year, $month]);
         $row = $statement->fetch();
+        $articles = $this->db->prepare(
+            "SELECT m.register_type, m.operation_type, m.collectability, m.vat_code, m.vat_description, m.document_fiscal_type, m.lipe_excluded,
+                    m.taxable_amount, m.vat_amount, m.vat_due_amount, m.deductible_vat,
+                    c.active_treatment, c.passive_treatment, c.reason AS classification_reason,
+                    (m.source_type = 'DOCUMENT' AND EXISTS (
+                       SELECT 1 FROM vat_movements a WHERE a.organization_id = m.organization_id
+                         AND a.period_year = m.period_year AND a.period_month = m.period_month
+                         AND a.register_type = m.register_type AND a.source_type = 'DATEV_PDF'
+                    )) AS shadowed,
+                    EXISTS (SELECT 1 FROM vat_movements p WHERE p.organization_id = m.organization_id
+                              AND p.register_type = 'PURCHASES' AND p.lipe_excluded = 0
+                              AND p.document_id IN (m.document_id, d.source_document_id)) AS paired_purchase,
+                    EXISTS (SELECT 1 FROM vat_movements p WHERE p.organization_id = m.organization_id
+                              AND p.register_type = 'PURCHASES' AND p.lipe_excluded = 0 AND p.vat_due_amount <> 0
+                              AND p.period_year = m.period_year AND p.period_month = m.period_month
+                              AND p.document_id IN (m.document_id, d.source_document_id)) AS paired_tax_already_due,
+                    EXISTS (SELECT 1 FROM vat_movements s LEFT JOIN documents sd ON sd.id = s.document_id AND sd.organization_id = s.organization_id
+                            WHERE s.organization_id = m.organization_id AND s.register_type = 'SALES' AND s.lipe_excluded = 0
+                              AND s.period_year = m.period_year AND s.period_month = m.period_month AND s.vat_due_amount <> 0
+                              AND (s.document_fiscal_type IN ('TD16','TD17','TD18','TD19') OR s.operation_type = 'REVERSE_CHARGE')
+                              AND (s.document_id = m.document_id OR sd.source_document_id = m.document_id)) AS paired_sales_tax
+             FROM vat_movements m
+             LEFT JOIN documents d ON d.id = m.document_id AND d.organization_id = m.organization_id
+             LEFT JOIN lipe_article_classifications c ON c.organization_id = m.organization_id
+                   AND c.fiscal_year = m.period_year AND c.vat_code = m.vat_code
+             WHERE m.organization_id = ? AND m.period_year = ? AND m.period_month = ?
+             ORDER BY m.register_type, m.vat_code, m.id"
+        );
+        $articles->execute([$this->organizationId, $year, $month]);
+        $articleSummary = LipeArticleSummary::summarize($month, $articles->fetchAll());
         $cash = $this->db->prepare(
             "SELECT COALESCE(SUM(e.recognized_taxable),0) AS taxable, COALESCE(SUM(e.recognized_vat_due),0) AS vat_due,
                     COALESCE(SUM(e.recognized_vat_credit),0) AS vat_credit
@@ -288,14 +375,25 @@ final class VatComplianceService
         );
         $cash->execute([$this->organizationId, $year, $month]);
         $cashRow = $cash->fetch();
+        $adjustments = $this->db->prepare(
+            "SELECT COALESCE(SUM(vat_debit_delta),0) AS debit, COALESCE(SUM(vat_credit_delta),0) AS credit,
+                    SUM(CASE WHEN adjustment_type IN ('PRIOR_CREDIT','REFUND','COMPENSATION','OTHER') THEN 1 ELSE 0 END) AS review_count
+             FROM vat_adjustments
+             WHERE organization_id = ? AND fiscal_year = ? AND period_month = ? AND status IN ('APPROVED','POSTED')"
+        );
+        $adjustments->execute([$this->organizationId, $year, $month]);
+        $adjustment = $adjustments->fetch();
+        if (!empty($adjustment['review_count'])) {
+            $articleSummary['issues'][] = 'Verificare il rigo LIPE delle rettifiche approvate (credito precedente, rimborso, compensazione o altro).';
+        }
         return [
             'month' => $month,
-            'active_operations' => round((float) $row['active_operations'], 2),
-            'passive_operations' => round((float) $row['passive_operations'], 2),
             'cash_recognized_taxable' => round((float) $cashRow['taxable'], 2),
-            'vat_due' => round((float) $row['vat_due'] + (float) $cashRow['vat_due'], 2),
-            'vat_credit' => round((float) $row['vat_credit'] + (float) $cashRow['vat_credit'], 2),
-        ];
+            'vat_adjustment_debit' => (float) $adjustment['debit'],
+            'vat_adjustment_credit' => (float) $adjustment['credit'],
+            'vat_due' => round((float) $row['vat_due'] + (float) $cashRow['vat_due'] + (float) $adjustment['debit'], 2),
+            'vat_credit' => round((float) $row['vat_credit'] + (float) $cashRow['vat_credit'] + (float) $adjustment['credit'], 2),
+        ] + $articleSummary;
     }
 
     private function settings(): array
