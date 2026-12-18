@@ -1,0 +1,9 @@
+codice_cespite;descrizione;categoria;codice_categoria;data_acquisto;costo_storico;fondo_civile;fondo_fiscale;residuo_civile;residuo_fiscale
+B1-VALID;Explicit category;Ambigua;D1;2031-01-15;1.000,00;200;0;800;1000
+B1-LEGACY;Legacy label;Dotazioni;;2031-01-15;1000;200;300;800;700
+B1-BAD;Unbalanced values;;D1;2031-01-15;1000;1100;0;0;1000
+B1-AMB;Ambiguous;Ambigua;;2031-01-15;1000;0;0;1000;1000
+B1-OFF;Disabled category;;OFF;2031-01-15;1000;0;0;1000;1000
+B1-OTHER;Foreign category;;FOREIGN;2031-01-15;1000;0;0;1000;1000
+B1-MISSING;Missing category;;;2031-01-15;1000;0;0;1000;1000
+B1-MALFORMED;Malformed amount;;D1;2031-01-15;1000;invalid;0;1000;1000

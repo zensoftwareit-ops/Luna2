@@ -50,6 +50,12 @@ Se si importano sia fatture sia prima nota, le fatture storiche non vanno contab
 
 Dopo il cutover, gli XML dei nuovi mesi seguono invece il percorso operativo **Fatture XML FatturaPA** e generano documento, prima nota, IVA, partita e sottoconto. La distinzione è descritta in [PROCEDURA_OPERATIVA_MENSILE.md](PROCEDURA_OPERATIVA_MENSILE.md).
 
+### CSV normalizzato dei cespiti
+
+Per il tracciato **Cespiti** usare preferibilmente `codice_categoria` (o `category_code`) con il codice di una categoria già attiva nell’azienda destinataria. La vecchia colonna `categoria` rimane accettata se identifica in modo univoco una categoria attiva per codice o descrizione. Una categoria assente, disattivata, appartenente a un’altra azienda o ambigua blocca la singola riga: nessuna categoria viene creata automaticamente. Correggere e ripresentare le righe respinte dopo aver controllato gli esiti del lotto.
+
+Il fondo fiscale indicato come `0` rimane zero; se il campo è vuoto continua a essere usato il fondo civilistico come valore predefinito. Il percorso **Originali DATEV Koinos** (anagrafica, progressivi e movimenti) è distinto e non viene modificato.
+
 ## Quadrature obbligatorie
 
 Per ogni esercizio e per il totale storico:

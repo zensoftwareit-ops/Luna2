@@ -1404,30 +1404,28 @@ final class ImportService
             $row = json_decode((string) $staged['normalized_data_json'], true, 512, JSON_THROW_ON_ERROR);
             $this->db->exec('SAVEPOINT import_fixed_asset_row');
             try {
+                $cost = $this->importAssetAmount($this->pick($row, ['purchase_cost', 'costo_storico', 'costo'])) ?? 0;
+                $civilFund = $this->importAssetAmount($this->pick($row, ['accumulated_depreciation', 'fondo_ammortamento', 'fondo_civile'])) ?? 0;
+                $taxFund = $this->importAssetAmount($this->pick($row, ['tax_accumulated_depreciation', 'fondo_ammortamento_fiscale', 'fondo_fiscale'])) ?? $civilFund;
+                $civilNet = $this->importAssetAmount($this->pick($row, ['net_book_value', 'valore_netto_contabile', 'residuo_civile'])) ?? ($cost - $civilFund);
+                $taxNet = $this->importAssetAmount($this->pick($row, ['tax_net_value', 'valore_netto_fiscale', 'residuo_fiscale'])) ?? ($cost - $taxFund);
+                if ($civilFund < 0 || $taxFund < 0 || $civilFund > $cost + .005 || $taxFund > $cost + .005
+                    || $civilNet < -.005 || $taxNet < -.005 || abs(($civilFund + $civilNet) - $cost) > .02 || abs(($taxFund + $taxNet) - $cost) > .02) {
+                    throw new InvalidArgumentException('Fondi ammortamento e valori netti del cespite non sono coerenti con il costo storico.');
+                }
                 $id = $service->saveAsset([
                     'asset_code' => $this->pick($row, ['asset_code', 'codice_cespite', 'codice']),
                     'description' => $this->pick($row, ['description', 'descrizione']),
-                    'category' => $this->pick($row, ['category', 'categoria']),
+                    'category_id' => $this->importAssetCategoryId($row),
                     'purchase_date' => $this->dateValue($this->pick($row, ['purchase_date', 'data_acquisto', 'data'])),
                     'in_service_date' => $this->dateValue($this->pick($row, ['in_service_date', 'entrata_in_funzione'])),
-                    'purchase_cost' => $this->pick($row, ['purchase_cost', 'costo_storico', 'costo']),
+                    'purchase_cost' => $cost,
                     'residual_value' => $this->pick($row, ['residual_value', 'valore_residuo']) ?: 0,
                     'civil_depreciation_rate' => $this->pick($row, ['civil_depreciation_rate', 'aliquota_civile', 'aliquota']),
                     'tax_depreciation_rate' => $this->pick($row, ['tax_depreciation_rate', 'aliquota_fiscale', 'aliquota']),
                     'first_year_percent' => $this->pick($row, ['first_year_percent', 'percentuale_primo_anno']) ?: 50,
                     'status' => 'ACTIVE',
                 ]);
-                $cost = $this->decimal($this->pick($row, ['purchase_cost', 'costo_storico', 'costo']) ?: 0);
-                $civilFund = max(0, $this->decimal($this->pick($row, ['accumulated_depreciation', 'fondo_ammortamento', 'fondo_civile']) ?: 0));
-                $taxFund = max(0, $this->decimal($this->pick($row, ['tax_accumulated_depreciation', 'fondo_ammortamento_fiscale', 'fondo_fiscale']) ?: $civilFund));
-                $civilNetSource = $this->pick($row, ['net_book_value', 'valore_netto_contabile', 'residuo_civile']);
-                $taxNetSource = $this->pick($row, ['tax_net_value', 'valore_netto_fiscale', 'residuo_fiscale']);
-                $civilNet = $civilNetSource !== null && $civilNetSource !== '' ? $this->decimal($civilNetSource) : $cost - $civilFund;
-                $taxNet = $taxNetSource !== null && $taxNetSource !== '' ? $this->decimal($taxNetSource) : $cost - $taxFund;
-                if ($civilFund > $cost + .005 || $taxFund > $cost + .005 || $civilNet < -.005 || $taxNet < -.005
-                    || abs(($civilFund + $civilNet) - $cost) > .02 || abs(($taxFund + $taxNet) - $cost) > .02) {
-                    throw new InvalidArgumentException('Fondi ammortamento e valori netti del cespite non sono coerenti con il costo storico.');
-                }
                 $this->db->prepare(
                     'UPDATE fixed_assets SET accumulated_depreciation = ?, net_book_value = ?,
                      tax_accumulated_depreciation = ?, tax_net_value = ?, source_import_batch_id = ?, updated_at = NOW()
@@ -1441,6 +1439,44 @@ final class ImportService
             }
         }
         return compact('imported', 'errors');
+    }
+
+    private function importAssetAmount(?string $value): ?float
+    {
+        if ($value === null) {
+            return null;
+        }
+        // Accept normalized decimal notation and Italian decimal commas, but
+        // reject malformed input instead of silently turning it into zero.
+        if (!preg_match('/^[+-]?(?:[0-9]+(?:[.,][0-9]+)?|[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]+)$/D', $value)) {
+            throw new InvalidArgumentException('Importo del cespite non valido: controllare costo, fondi e valori netti.');
+        }
+        return $this->decimal($value);
+    }
+
+    private function importAssetCategoryId(array $row): int
+    {
+        $code = $this->pick($row, ['category_code', 'codice_categoria']);
+        $label = $this->pick($row, ['category', 'categoria']);
+        if ($code === null && $label === null) {
+            throw new InvalidArgumentException('Indicare il codice di una categoria cespite attiva in questa azienda (codice_categoria).');
+        }
+
+        // The legacy category column may contain either a code or a label. Do not
+        // guess when a label matches more than one category. Explicit codes win.
+        $query = $code !== null ? 'code = ?' : '(code = ? OR name = ?)';
+        $statement = $this->db->prepare(
+            "SELECT id FROM fixed_asset_categories WHERE organization_id = ? AND active = 1 AND {$query} LIMIT 2"
+        );
+        $statement->execute($code !== null ? [$this->organizationId, $code] : [$this->organizationId, $label, $label]);
+        $matches = $statement->fetchAll(PDO::FETCH_COLUMN);
+        if (count($matches) > 1) {
+            throw new InvalidArgumentException('Categoria cespite ambigua: usare la colonna codice_categoria.');
+        }
+        if ($matches === []) {
+            throw new InvalidArgumentException('Categoria cespite non trovata o non attiva in questa azienda.');
+        }
+        return (int) $matches[0];
     }
 
     private function commitBankTransactions(int $batchId, array $rows): array
