@@ -6,9 +6,7 @@ namespace Luna\Controller;
 
 use DomainException;
 use Luna\Core\Auth;
-use Luna\Core\LicenseService;
 use Luna\Service\OrganizationService;
-use Luna\Service\UserLimitService;
 use PDOException;
 use Throwable;
 
@@ -49,9 +47,7 @@ final class PlatformController extends BaseController
         $credentials = $_SESSION['generated_credentials'] ?? null;
         unset($_SESSION['generated_credentials']);
         $roles = self::USER_ROLES;
-        $userUsage = $organization ? (new UserLimitService($this->db))->usage((int) $organization['id']) : ['used' => 0, 'max' => null, 'remaining' => null, 'enforced' => false];
-        $license = (new LicenseService($this->db))->snapshot();
-        $this->view->render('settings/company', compact('organizations', 'organization', 'users', 'credentials', 'roles', 'isSuperuser', 'userUsage', 'license') + [
+        $this->view->render('settings/company', compact('organizations', 'organization', 'users', 'credentials', 'roles', 'isSuperuser') + [
             'title' => $isSuperuser ? 'Setup piattaforma' : 'Azienda e utenti',
         ]);
     }
@@ -126,7 +122,7 @@ final class PlatformController extends BaseController
             $password = self::randomPassword();
             $passwordHash = self::passwordHash($password);
             $this->db->beginTransaction();
-            (new UserLimitService($this->db))->assertCanActivate($organizationId);
+            $this->lockActiveOrganization($organizationId);
             $statement = $this->db->prepare(
                 "INSERT INTO users (organization_id, name, email, password_hash, role, account_type, active)
                  VALUES (?, ?, ?, ?, ?, 'HUMAN', 1)"
@@ -185,6 +181,7 @@ final class PlatformController extends BaseController
         $user = null;
         try {
             $this->db->beginTransaction();
+            $this->lockActiveOrganization($organizationId);
             $statement = $this->db->prepare(
                 "SELECT id, name, email, role, active
                  FROM users
@@ -235,6 +232,7 @@ final class PlatformController extends BaseController
         $organizationId = $this->requireOrganizationAdministrator();
         try {
             $this->db->beginTransaction();
+            $this->lockActiveOrganization($organizationId);
             $statement = $this->db->prepare("SELECT id, role, active FROM users WHERE id = ? AND organization_id = ? AND role <> 'SUPERUSER' FOR UPDATE");
             $statement->execute([(int) $id, $organizationId]);
             $user = $statement->fetch();
@@ -254,9 +252,6 @@ final class PlatformController extends BaseController
                 (string) $user['role'],
                 $newActive,
             );
-            if ($newActive) {
-                (new UserLimitService($this->db))->assertCanActivate($organizationId);
-            }
             $this->db->prepare('UPDATE users SET active = ?, updated_at = NOW() WHERE id = ? AND organization_id = ?')
                 ->execute([$newActive ? 1 : 0, (int) $id, $organizationId]);
             $this->db->commit();
@@ -368,6 +363,16 @@ final class PlatformController extends BaseController
         $storedHash = $statement->fetchColumn();
         if (!is_string($storedHash) || !password_verify($password, $storedHash)) {
             throw new DomainException('Verifica delle credenziali salvate non riuscita.');
+        }
+    }
+
+    private function lockActiveOrganization(int $organizationId): void
+    {
+        // Serialize account changes before locking users, without counting seats.
+        $statement = $this->db->prepare('SELECT id FROM organizations WHERE id = ? AND active = 1 FOR UPDATE');
+        $statement->execute([$organizationId]);
+        if ($statement->fetchColumn() === false) {
+            throw new DomainException('Azienda non disponibile.');
         }
     }
 

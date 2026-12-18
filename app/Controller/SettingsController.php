@@ -6,7 +6,6 @@ namespace Luna\Controller;
 
 use Luna\Core\Auth;
 use Luna\Core\Csrf;
-use Luna\Core\LicenseService;
 use Luna\Core\ModuleManager;
 use Luna\Core\SystemHealth;
 use Luna\Service\SystemResetService;
@@ -45,9 +44,6 @@ final class SettingsController extends BaseController
         $migrations = SystemHealth::migrationStatus($this->db, $basePath);
         $runtime = SystemHealth::runtime($basePath);
         $tables = SystemHealth::featureTables($this->db, $this->config['features']);
-        $licenseService = new LicenseService($this->db);
-        $license = $licenseService->snapshot();
-        $licenseEnforcement = $licenseService->enforcement();
         $identity = null;
         $resetCounts = ['organizations' => 0, 'users' => 0];
         try {
@@ -63,7 +59,7 @@ final class SettingsController extends BaseController
         } catch (Throwable) {
             // La pagina di diagnostica deve funzionare anche con schema incompleto.
         }
-        $this->view->render('settings/system', compact('migrations', 'runtime', 'tables', 'license', 'licenseEnforcement', 'identity', 'resetCounts') + ['title' => 'Stato del sistema']);
+        $this->view->render('settings/system', compact('migrations', 'runtime', 'tables', 'identity', 'resetCounts') + ['title' => 'Stato del sistema']);
     }
 
     public function resetSystem(): never

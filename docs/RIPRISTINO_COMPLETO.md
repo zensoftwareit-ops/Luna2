@@ -8,7 +8,7 @@ La funzione distruttiva è disponibile esclusivamente al superuser in **Stato de
 - organizzazione tecnica `Luna2 Platform` del superuser;
 - migrazioni applicate e storico dei singoli passi di migrazione;
 - identità dell'installazione;
-- licenza, moduli licenziati, storico e override della licenza;
+- archivio inattivo del precedente licensing, se presente;
 - log tecnici su filesystem e sessione corrente.
 
 ## Modalità disponibili
@@ -47,5 +47,5 @@ Non vengono eliminati `storage/logs` e `storage/sessions`.
 
 - con utenti conservati, selezionare nuovamente l'azienda e riconfigurare i moduli;
 - con solo superuser, aprire **Aziende e utenti** e creare la prima azienda;
-- verificare la licenza dalla pagina **Licenza**;
+- verificare l’identità tecnica da **Stato del sistema**;
 - non eseguire nuovamente `migrate`: lo schema e lo storico migrazioni sono conservati.

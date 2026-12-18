@@ -1,5 +1,7 @@
 # Luna Commerce — Contratto API licenze Luna2 v1
 
+> **Archivio storico.** Il ramo Macro Update da B2 non è un consumatore di questo contratto. Nessun servizio condiviso è stato spento: [implementazione e limiti B2](B2_IMPLEMENTAZIONE.md).
+
 ## Endpoint
 
 Base URL configurata in `LUNA_LICENSE_API_URL`, obbligatoriamente HTTPS.

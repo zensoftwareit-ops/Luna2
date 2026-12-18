@@ -8,11 +8,11 @@
     <div class="module-grid">
         <?php foreach ($features as $key => $feature): ?>
             <?php $ready = $tableStatus[$key]['ready'] ?? false; ?>
-            <label class="module-card <?= $feature['enabled'] ? 'enabled' : '' ?> <?= !$feature['licensed'] ? 'not-licensed' : '' ?>">
-                <input class="module-checkbox" type="checkbox" name="modules[]" value="<?= View::e($key) ?>" <?= $feature['enabled'] ? 'checked' : '' ?> <?= !$feature['licensed'] ? 'disabled' : '' ?>>
+            <label class="module-card <?= $feature['enabled'] ? 'enabled' : '' ?>">
+                <input class="module-checkbox" type="checkbox" name="modules[]" value="<?= View::e($key) ?>" <?= $feature['enabled'] ? 'checked' : '' ?>>
                 <span class="module-icon"><?= View::icon($feature['icon']) ?></span>
                 <span class="module-copy"><strong><?= View::e($feature['label']) ?></strong><small><?= View::e($feature['description']) ?></small></span>
-                <span class="module-state"><span class="switch-ui"></span><small><?= ($feature['availability_reason'] ?? '') === 'HISTORICAL_READONLY' ? 'Storico in sola lettura' : (!$feature['licensed'] ? 'Non incluso nel piano' : ($feature['enabled'] ? 'Attivo' : 'Disattivato')) ?></small></span>
+                <span class="module-state"><span class="switch-ui"></span><small><?= $feature['enabled'] ? 'Attivo' : 'Disattivato' ?></small></span>
                 <span class="readiness <?= $ready ? 'ready' : 'not-ready' ?>"><?= $ready ? View::icon('check') . ' Database pronto' : View::icon('alert') . ' Aggiornamento richiesto' ?></span>
             </label>
         <?php endforeach; ?>

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Luna\Controller;
 
 use Luna\Core\Auth;
+use Luna\Core\ModuleManager;
 use Luna\Service\CalendarService;
 use Luna\Service\EcommerceService;
 use Luna\Service\RentalService;
@@ -18,6 +19,8 @@ final class OperationsIntegrationController extends BaseController
     public function webhook(string $id): never
     {
         $statement=$this->db->prepare('SELECT organization_id,platform FROM ecommerce_channels WHERE id=? AND active=1');$statement->execute([(int)$id]);$channel=$statement->fetch();if(!$channel){http_response_code(404);exit;}
+        $modules = new ModuleManager($this->db, $this->config['features'], (int) $channel['organization_id']);
+        if (!$modules->operationallyEnabled('ecommerce')) { http_response_code(404); exit; }
         $raw=(string)file_get_contents('php://input');$headers=function_exists('getallheaders')?(getallheaders()?:[]):[];$payload=json_decode($raw,true)?:[];$header=static function(string $name)use($headers):string{foreach($headers as $key=>$value){if(strcasecmp((string)$key,$name)===0){return is_array($value)?(string)reset($value):(string)$value;}}return '';};
         $event=$header('X-WC-Webhook-Topic')?:($header('X-Shopify-Topic')?:($header('X-Luna-Event')?:'order.updated'));$external=$header('X-WC-Webhook-Delivery-ID')?:($header('X-Shopify-Webhook-Id')?:(string)($payload['id']??$payload['orderId']??''));
         (new EcommerceService($this->db,(int)$channel['organization_id']))->acceptWebhook((int)$id,$event,$external,$raw,$headers);header('Content-Type: application/json');http_response_code(202);echo '{"accepted":true}';exit;

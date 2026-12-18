@@ -43,6 +43,8 @@ Dopo il login aprire **Aziende e utenti** per:
 
 ## Automazioni
 
+Per un candidato Macro Update mantenere separato il laboratorio: [procedura di collaudo isolato](COLLAUDO_MACRO_PLESK.md). Nel ramo B2 `cron:daily` non dipende più dal licensing; prima di una futura riattivazione verificare code e integrazioni arretrate. Il vecchio `cron:license` non fa nulla.
+
 Creare da **Attività pianificate → Aggiungi attività → Esegui un comando** un task ogni 5 minuti:
 
 ```bash

@@ -14,7 +14,6 @@ use Luna\Controller\CustomDomainController;
 use Luna\Controller\DocumentController;
 use Luna\Controller\ImportController;
 use Luna\Controller\IntegrationController;
-use Luna\Controller\LicenseController;
 use Luna\Controller\LogisticsController;
 use Luna\Controller\ProjectOpsController;
 use Luna\Controller\CommunicationsController;
@@ -272,10 +271,6 @@ final class Application
         $router->add('POST', '/settings/modules', [SettingsController::class, 'saveModules']);
         $router->add('GET', '/settings/system', [SettingsController::class, 'system']);
         $router->add('POST', '/settings/system/reset', [SettingsController::class, 'resetSystem']);
-        $router->add('GET', '/settings/license', [LicenseController::class, 'index'], true, true, ['module' => null, 'permission' => 'settings.license', 'operation' => 'TECHNICAL']);
-        $router->add('POST', '/settings/license/activate', [LicenseController::class, 'activate'], true, true, ['module' => null, 'permission' => 'settings.license', 'operation' => 'TECHNICAL']);
-        $router->add('POST', '/settings/license/sync', [LicenseController::class, 'sync'], true, true, ['module' => null, 'permission' => 'settings.license', 'operation' => 'TECHNICAL']);
-        $router->add('POST', '/settings/license/deactivate', [LicenseController::class, 'deactivate'], true, true, ['module' => null, 'permission' => 'settings.license', 'operation' => 'TECHNICAL']);
         $router->add('GET', '/settings/domains', [CustomDomainController::class, 'index'], true, true, ['module' => null, 'permission' => 'settings.domains', 'operation' => 'TECHNICAL']);
         $router->add('POST', '/settings/domains', [CustomDomainController::class, 'store'], true, true, ['module' => null, 'permission' => 'settings.domains', 'operation' => 'TECHNICAL']);
         $router->add('POST', '/settings/domains/{id}/sync', [CustomDomainController::class, 'sync'], true, true, ['module' => null, 'permission' => 'settings.domains', 'operation' => 'TECHNICAL']);

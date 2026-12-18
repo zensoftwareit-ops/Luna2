@@ -72,10 +72,6 @@ $roleLabels = [
 <?php endif; ?>
 
 <?php if ($organization): ?>
-<section class="health-summary <?= ($license['effective_status'] ?? '') === 'ACTIVE' ? 'healthy' : 'attention' ?>">
-    <span><?= View::icon(($license['effective_status'] ?? '') === 'ACTIVE' ? 'check' : 'alert') ?></span>
-    <div><strong>Licenza <?= View::e($license['effective_status'] ?? 'UNCONFIGURED') ?></strong><p>Piano <?= View::e($license['plan_code'] ?? 'non configurato') ?> · <?= (int) $userUsage['used'] ?> utenti attivi<?= $userUsage['max'] !== null ? ' su ' . (int) $userUsage['max'] : '' ?>.</p></div>
-</section>
 <details class="card setup-panel">
     <summary><span class="module-icon"><?= View::icon('briefcase') ?></span><span><strong>Dati aziendali</strong><small>Aggiorna dati fiscali, recapiti e coordinate dell’azienda.</small></span><?= View::icon('chevron', 'setup-chevron') ?></summary>
     <form method="post" action="/settings/company/update" class="modern-form setup-form">

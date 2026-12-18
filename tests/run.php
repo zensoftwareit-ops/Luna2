@@ -112,8 +112,7 @@ $assert(str_contains($application, "'/settings/system'"), 'Rotta stato sistema m
 $assert(str_contains($application, "'/settings/company'"), 'Rotta setup azienda mancante.');
 $assert(str_contains($application, "'/settings/users'"), 'Rotta gestione utenti mancante.');
 $assert(str_contains($application, "'module' => 'ecommerce', 'permission' => 'public', 'operation' => 'WRITE'"), 'Webhook e-commerce non protetto dalla licenza.');
-$assert(str_contains($application, "'/settings/license'"), 'Pannello tecnico licenza mancante.');
-$assert(substr_count($application, "'permission' => 'settings.license', 'operation' => 'TECHNICAL'") === 4, 'Le operazioni licenza devono restare accessibili in modalità limitata.');
+$assert(!str_contains($application, '/settings/license'), 'Rotte di licensing ancora esposte.');
 $assert(str_contains($application, "'/settings/domains'") && substr_count($application, "'permission' => 'settings.domains', 'operation' => 'TECHNICAL'") === 4, 'Pannello tecnico domini personalizzati incompleto.');
 $assert(isset($tableSchemas['custom_domains'], $tableSchemas['custom_domain_events']), 'Schema domini personalizzati mancante.');
 $assert(is_file($base . '/app/Service/PleskApiClient.php') && is_file($base . '/app/Service/CustomDomainService.php'), 'Automazione Plesk per domini personalizzati incompleta.');
@@ -248,8 +247,8 @@ $assert(str_contains($platformController, "requireRoles(['OWNER', 'ADMIN'])"), '
 $assert(str_contains($auth, "=== 'SUPERUSER'"), 'Ruolo SUPERUSER non gestito dall’autenticazione.');
 $assert(str_contains($auth, "'password_mismatch'") && str_contains($auth, 'password_needs_rehash'), 'Diagnostica sicura o aggiornamento hash del login mancanti.');
 $assert(str_contains($schema, "ENUM('SUPERUSER','OWNER','ADMIN'"), 'Migrazione ruolo SUPERUSER mancante.');
-$assert(str_contains($schema, "account_type ENUM('HUMAN','SYSTEM','TECHNICAL')"), 'Classificazione utenti licenziati mancante.');
-$assert(is_file($base . '/app/Service/UserLimitService.php'), 'Servizio limite utenti mancante.');
+$assert(str_contains($schema, "account_type ENUM('HUMAN','SYSTEM','TECHNICAL')"), 'Classificazione tecnica account mancante.');
+$assert(!is_file($base . '/app/Service/UserLimitService.php') && str_contains($platformController, 'lockActiveOrganization'), 'Rimuovere i limiti commerciali conservando il lock tecnico.');
 $accountingController = (string) file_get_contents($base . '/app/Controller/AccountingController.php');
 $accountingService = (string) file_get_contents($base . '/app/Service/AccountingService.php');
 $vatService = (string) file_get_contents($base . '/app/Service/VatService.php');
@@ -316,59 +315,17 @@ foreach ($routeSamples as [$method, $pattern, $authRequired, $expectedModule, $e
 $documentPolicy = \Luna\Core\RoutePolicyCatalog::classify('GET', '/documents/{type}', true);
 $assert(($documentPolicy['dynamic'] ?? null) === 'document_type', 'Policy dinamica vendite/acquisti mancante.');
 
-$licenseSource = (string) file_get_contents($base . '/app/Core/LicenseService.php');
-$assert(str_contains($licenseSource, "['shadow', 'warn', 'enforce']"), 'Modalità progressive della licenza mancanti.');
-$assert(str_contains($licenseSource, "['PUBLIC', 'READ', 'EXPORT', 'TECHNICAL']"), 'Matrice operazioni in modalità limitata incompleta.');
-$assert(isset($tableSchemas['instance_identity'], $tableSchemas['licenses'], $tableSchemas['license_modules'], $tableSchemas['license_sync_logs'], $tableSchemas['license_overrides']), 'Schema fondazione licenza incompleto.');
-$assert(isset($tableSchemas['license_module_history']), 'Storico entitlement per downgrade mancante.');
-$licenseLifecycle = (string) file_get_contents($base . '/app/Service/LicenseLifecycleService.php');
-$licenseClient = (string) file_get_contents($base . '/app/Service/LicenseApiClient.php');
-$licenseCipher = (string) file_get_contents($base . '/app/Core/LicenseKeyCipher.php');
-$licenseVerifier = (string) file_get_contents($base . '/app/Core/LicenseSignatureVerifier.php');
-$assert(str_contains($licenseCipher, "aes-256-gcm") && str_contains($licenseCipher, 'APP_KEY'), 'Cifratura autenticata della chiave licenza mancante.');
-$assert(str_contains($licenseClient, "hash_hmac('sha256'") && str_contains($licenseClient, 'X-Luna-Nonce'), 'Firma HMAC o protezione replay richiesta mancanti.');
-$assert(str_contains($licenseClient, "parse_url(\$baseUrl, PHP_URL_SCHEME) !== 'https'"), 'Endpoint licenze non vincolato a HTTPS.');
-$assert(str_contains($licenseVerifier, 'sodium_crypto_sign_verify_detached') && str_contains($licenseVerifier, 'canonicalJson'), 'Verifica Ed25519 del payload mancante.');
-$assert(str_contains($licenseLifecycle, 'DATE_ADD(NOW(), INTERVAL 7 DAY)') && str_contains($licenseLifecycle, 'license_module_history'), 'Grace period o storico moduli mancanti.');
-$assert(str_contains($licenseLifecycle, 'assertCustomerOrganization') && str_contains($licenseLifecycle, "'licensed_organization_id' => \$organizationId > 0"), 'Il binding azienda deve usare esclusivamente un ID locale verificato.');
-$assert(is_file($base . '/views/settings/license.php') && is_file($base . '/app/Controller/LicenseController.php'), 'Interfaccia tecnica licenza incompleta.');
-if (function_exists('openssl_encrypt')) {
-    $previousAppKey = getenv('APP_KEY');
-    putenv('APP_KEY=base64:' . base64_encode(str_repeat('K', 32)));
-    try {
-        $cipher = new \Luna\Core\LicenseKeyCipher();
-        $encryptedKey = $cipher->encrypt('LUNA-TEST-LICENSE-123456789');
-        $assert($encryptedKey !== 'LUNA-TEST-LICENSE-123456789' && $cipher->decrypt($encryptedKey) === 'LUNA-TEST-LICENSE-123456789', 'Round-trip cifratura licenza non riuscito.');
-        $assert(!str_contains($encryptedKey, 'TEST-LICENSE'), 'La chiave licenza compare nel ciphertext.');
-    } catch (Throwable $exception) {
-        $assert(false, 'Errore test cifratura licenza: ' . $exception->getMessage());
-    } finally {
-        $previousAppKey === false ? putenv('APP_KEY') : putenv('APP_KEY=' . $previousAppKey);
-    }
+$assert(isset($tableSchemas['instance_identity'], $tableSchemas['licenses'], $tableSchemas['license_modules'], $tableSchemas['license_sync_logs'], $tableSchemas['license_overrides'], $tableSchemas['license_module_history']), 'Migrations legacy e identità devono restare installabili.');
+foreach (['app/Core/LicenseService.php','app/Core/LicenseKeyCipher.php','app/Core/LicenseSignatureVerifier.php',
+    'app/Service/LicenseLifecycleService.php','app/Service/LicenseApiClient.php','app/Service/LicenseTransportException.php',
+    'app/Controller/LicenseController.php','views/settings/license.php'] as $retired) {
+    $assert(!is_file($base . '/' . $retired), "Runtime di licensing non dismesso: {$retired}");
 }
-if (function_exists('sodium_crypto_sign_keypair')) {
-    $previousPublicKey = getenv('LUNA_LICENSE_PUBLIC_KEY');
-    try {
-        $keyPair = sodium_crypto_sign_keypair();
-        $publicKey = sodium_crypto_sign_publickey($keyPair);
-        $secretKey = sodium_crypto_sign_secretkey($keyPair);
-        putenv('LUNA_LICENSE_PUBLIC_KEY=base64:' . base64_encode($publicKey));
-        $signedTestPayload = ['modules' => ['accounting'], 'plan_code' => 'TEST', 'status' => 'ACTIVE'];
-        $signature = base64_encode(sodium_crypto_sign_detached(\Luna\Core\LicenseSignatureVerifier::canonicalJson($signedTestPayload), $secretKey));
-        (new \Luna\Core\LicenseSignatureVerifier())->verify($signedTestPayload, $signature);
-        $tamperRejected = false;
-        try {
-            (new \Luna\Core\LicenseSignatureVerifier())->verify($signedTestPayload + ['max_users' => 999], $signature);
-        } catch (Throwable) {
-            $tamperRejected = true;
-        }
-        $assert($tamperRejected, 'Un payload licenza alterato deve essere rifiutato.');
-    } catch (Throwable $exception) {
-        $assert(false, 'Errore test firma licenza: ' . $exception->getMessage());
-    } finally {
-        $previousPublicKey === false ? putenv('LUNA_LICENSE_PUBLIC_KEY') : putenv('LUNA_LICENSE_PUBLIC_KEY=' . $previousPublicKey);
-    }
-}
+$runtimeRouter = file_get_contents($base . '/app/Core/Router.php');
+$moduleSource = file_get_contents($base . '/app/Core/ModuleManager.php');
+$assert(str_contains($runtimeRouter, 'PermissionGate') && str_contains($runtimeRouter, 'ModuleManager'), 'Ruoli e configurazione locale devono proteggere le rotte.');
+$assert(!str_contains($runtimeRouter, 'LicenseService') && !str_contains($moduleSource, 'LicenseService')
+    && str_contains($moduleSource, 'FROM module_settings WHERE organization_id = ?'), 'I moduli devono dipendere dalla configurazione locale.');
 $_SESSION = [];
 try {
     $renderedAccounting = '';
@@ -895,9 +852,9 @@ $assert(str_contains($leaveService,'function cancel(')&&str_contains($inventoryS
 $assert(str_contains((string) file_get_contents($base . '/app/Service/SecretResolver.php'), 'ENV:'), 'I segreti delle integrazioni devono essere risolti da ambiente.');
 $assert(str_contains($cli, 'random_bytes(18)') && str_contains($cli, 'CREDENZIALI SUPERUSER'), 'Bootstrap sicuro del superuser mancante.');
 $assert(!str_contains($cli, "case 'setup:admin':"), 'Il setup azienda da CLI deve essere sostituito dal setup web riservato.');
-$assert(str_contains($cli, "case 'license:status':") && str_contains($cli, 'bootstrapInstanceIdentity'), 'Diagnostica o identità installazione licenza mancanti.');
-$assert(str_contains($cli, "case 'license:sync':") && str_contains($cli, "case 'cron:license':"), 'Comandi sincronizzazione licenza mancanti.');
-$assert(str_contains($cli, "operationAllowed('WRITE')") && str_contains($cli, "operationallyEnabled('ecommerce')"), 'I cron devono rispettare stato licenza e moduli correnti.');
+$assert(str_contains($cli, "case 'instance:status':") && str_contains($cli, 'bootstrapInstanceIdentity'), 'Diagnostica o identità installazione mancanti.');
+$assert(!str_contains($cli, "case 'license:sync':") && !str_contains($cli, 'LicenseLifecycleService'), 'Sincronizzazione commerciale ancora presente.');
+$assert(!str_contains($cli, "operationAllowed('WRITE')") && str_contains($cli, "operationallyEnabled('ecommerce')"), 'I cron devono rispettare i moduli locali, non il licensing.');
 
 $secretPatterns = [
     '/GOCSPX-[A-Za-z0-9_-]+/',

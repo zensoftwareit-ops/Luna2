@@ -1,5 +1,7 @@
 # Luna2 — Roadmap licenze, ruoli e setup aziendale
 
+> **Descrizione storica.** Per il Macro Update, la decisione e il codice B2 sostituiscono le parti sull’erogazione e sui limiti commerciali: [B2](B2_IMPLEMENTAZIONE.md).
+
 Documento di pianificazione ricavato dalla specifica `LUNA2_GUIDA_LICENZE_RUOLI_SETUP_CODEX.md` e confrontato con l'architettura PHP attuale di Luna2.
 
 ## 1. Obiettivo

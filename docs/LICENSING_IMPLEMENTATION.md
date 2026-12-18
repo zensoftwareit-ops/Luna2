@@ -1,5 +1,7 @@
 # Licenze e autorizzazioni — stato implementazione
 
+> **Valido solo per la linea legacy.** Non applicare le istruzioni di licensing al Macro Update da B2. Ruoli e identità restano operativi; vedi [B2](B2_IMPLEMENTAZIONE.md).
+
 ## Primo blocco integrato
 
 Il primo blocco della roadmap introduce:

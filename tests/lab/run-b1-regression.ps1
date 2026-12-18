@@ -4,7 +4,7 @@ if (!$IsWindows) { throw 'Use PowerShell 7 on the Windows lab host.' }
 $bin = (Resolve-Path -LiteralPath $MariaDbBin).Path
 $phpPath = (Get-Command $Php -CommandType Application).Source
 $ext = Join-Path (Split-Path $phpPath) ext
-if (Get-NetTCPConnection -LocalPort 33329,38029 -State Listen -ErrorAction SilentlyContinue) { throw 'A lab port is already in use.' }
+if (Get-NetTCPConnection -LocalPort 33329,38029,38030 -State Listen -ErrorAction SilentlyContinue) { throw 'A lab port is already in use.' }
 $nonce = [guid]::NewGuid().ToString('N').Substring(0,24)
 $temp = Join-Path ([IO.Path]::GetTempPath()) "luna-b1-$nonce"
 New-Item -ItemType Directory -Path $temp | Out-Null
@@ -34,6 +34,8 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $clone 'storage/imports'),(Join-Path $clone 'storage/sessions') -Force | Out-Null
     & $phpPath -n -d "extension_dir=$ext" -d extension=pdo_mysql -d extension=mbstring (Join-Path $PSScriptRoot 'b1-acl.php') $temp $nonce
     if ($LASTEXITCODE -ne 0) { throw 'B1 ACL regression failed.' }
+    & $phpPath -n -d "extension_dir=$ext" -d extension=pdo_mysql -d extension=mbstring (Join-Path $PSScriptRoot 'b2-regression.php') $temp $nonce
+    if ($LASTEXITCODE -ne 0) { throw 'B2 autonomy regression failed.' }
     $datevRuntime = @('-n','-d',"extension_dir=$ext",'-d','extension=pdo_mysql','-d','extension=mbstring','-d','extension=zip','-d','extension=gd')
     & $phpPath @datevRuntime (Join-Path $PSScriptRoot 'datev/reader.php') $app $temp
     if ($LASTEXITCODE -ne 0) { throw 'B1 DATEV readers failed.' }

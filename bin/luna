@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 use Luna\Core\Database;
 use Luna\Core\Env;
-use Luna\Core\LicenseService;
 use Luna\Core\MigrationLock;
 use Luna\Core\ModuleManager;
 use Luna\Service\CalendarService;
 use Luna\Service\EcommerceService;
-use Luna\Service\LicenseLifecycleService;
 use Luna\Service\MailService;
 use Luna\Service\RentalService;
 use Luna\Service\WorkspaceService;
@@ -100,56 +98,24 @@ try {
             }
             break;
 
-        case 'license:status':
+        case 'instance:status':
             $db = Database::connect();
-            bootstrapInstanceIdentity($db);
-            $identity = $db->query('SELECT * FROM instance_identity WHERE id = 1')->fetch();
-            $license = (new LicenseService($db))->snapshot();
-            echo "Identità installazione\n";
-            echo '  UUID: ' . ($identity['installation_uuid'] ?? 'non disponibile') . PHP_EOL;
-            echo '  Instance ID: ' . ($identity['instance_id'] ?? 'non disponibile') . PHP_EOL;
-            echo '  Dominio: ' . ($identity['canonical_domain'] ?? 'non configurato') . PHP_EOL;
-            echo "Licenza\n";
-            echo '  Stato: ' . ($license['effective_status'] ?? 'UNCONFIGURED') . PHP_EOL;
-            echo '  Piano: ' . ($license['plan_code'] ?? 'non configurato') . PHP_EOL;
-            echo '  Utenti massimi: ' . ($license['max_users'] ?? 'non configurato') . PHP_EOL;
-            echo '  Moduli: ' . (($license['modules'] ?? []) === [] ? 'nessuno' : implode(', ', $license['modules'])) . PHP_EOL;
-            echo '  Enforcement: ' . (new LicenseService($db))->enforcement() . PHP_EOL;
-            break;
-
-        case 'license:sync':
-            $db = Database::connect();
-            $payload = (new LicenseLifecycleService($db))->sync();
-            echo 'Licenza sincronizzata. Stato: ' . ($payload['status'] ?? 'sconosciuto') . ', piano: ' . ($payload['plan_code'] ?? 'sconosciuto') . PHP_EOL;
+            $identity = $db->query('SELECT instance_id, canonical_domain, state FROM instance_identity WHERE id = 1')->fetch();
+            if (!$identity) {
+                throw new RuntimeException('Identità non ancora inizializzata: eseguire migrate.');
+            }
+            echo 'Instance ID: ' . $identity['instance_id'] . PHP_EOL;
+            echo 'Dominio: ' . ($identity['canonical_domain'] ?? 'non configurato') . PHP_EOL;
+            echo 'Stato: ' . $identity['state'] . PHP_EOL;
             break;
 
         case 'cron:license':
-            $db = Database::connect();
-            $lifecycle = new LicenseLifecycleService($db);
-            if (!$lifecycle->dueForSync()) {
-                echo "Nessuna sincronizzazione licenza necessaria.\n";
-                break;
-            }
-            $payload = $lifecycle->sync();
-            echo 'Sincronizzazione licenza completata: ' . ($payload['status'] ?? 'sconosciuto') . PHP_EOL;
+            // Existing schedules can be removed at the next approved rollout.
+            echo "Attività dismessa; nessuna operazione eseguita.\n";
             break;
 
         case 'cron:daily':
             $db = Database::connect();
-            try {
-                $licenseLifecycle = new LicenseLifecycleService($db);
-                if ($licenseLifecycle->dueForSync()) {
-                    $licenseLifecycle->sync();
-                    echo "Licenza sincronizzata.\n";
-                }
-            } catch (Throwable $exception) {
-                echo 'Avviso licenza: ' . $exception->getMessage() . PHP_EOL;
-            }
-            $licenseService = new LicenseService($db);
-            if (!$licenseService->operationAllowed('WRITE')) {
-                echo "Licenza in modalità limitata: aggiornamenti e job in uscita sospesi. Consultazione ed export restano disponibili.\n";
-                break;
-            }
             $tax = $db->exec("UPDATE tax_deadlines SET status = 'OVERDUE', updated_at = NOW() WHERE due_date < CURRENT_DATE() AND status IN ('OPEN','IN_PROGRESS')");
             $documents = $db->exec("UPDATE documents SET status = 'OVERDUE', updated_at = NOW() WHERE due_date < CURRENT_DATE() AND balance_due > 0 AND status IN ('ISSUED','RECEIVED','PARTIALLY_PAID')");
             $rental = $db->exec("UPDATE rental_deadlines SET status = 'OVERDUE', updated_at = NOW() WHERE due_date < CURRENT_DATE() AND status = 'OPEN'");
@@ -291,7 +257,7 @@ try {
 
         default:
             echo "Luna2 CLI\n\n";
-            echo "  storage:init\n  key:generate\n  migrate\n  license:status\n  license:sync\n  cron:license\n  cron:daily\n  custom-domains:sync\n  datev:materialize-invoices\n  einvoice:sync\n  einvoice:import-pending ID_LOTTO [ID_LOTTO ...]\n";
+            echo "  storage:init\n  key:generate\n  migrate\n  instance:status\n  cron:daily\n  custom-domains:sync\n  datev:materialize-invoices\n  einvoice:sync\n  einvoice:import-pending ID_LOTTO [ID_LOTTO ...]\n";
     }
 } catch (Throwable $exception) {
     fwrite(STDERR, 'Errore: ' . $exception->getMessage() . PHP_EOL);

@@ -380,15 +380,17 @@ final class EcommerceService
     {
         $header = static function (array $headers, string $name): string { foreach ($headers as $key => $value) { if (strcasecmp((string) $key, $name) === 0) { return is_array($value) ? (string) reset($value) : (string) $value; } } return ''; };
         $secret = $credentials['webhook_secret'] ?? SecretResolver::resolve($channel['webhook_secret_reference'] ?? null);
+        if (!is_string($secret) || $secret === '') { return false; }
         if ($channel['platform'] === 'WOOCOMMERCE') { return hash_equals(base64_encode(hash_hmac('sha256', $body, $secret, true)), $header($headers, 'X-WC-Webhook-Signature')); }
         if ($channel['platform'] === 'SHOPIFY') { return hash_equals(base64_encode(hash_hmac('sha256', $body, $secret, true)), $header($headers, 'X-Shopify-Hmac-Sha256')); }
-        return $secret !== '' && hash_equals(hash_hmac('sha256', $body, $secret), $header($headers, 'X-Luna-Signature'));
+        return hash_equals(hash_hmac('sha256', $body, $secret), $header($headers, 'X-Luna-Signature'));
     }
 
     private function credentials(array $channel, bool $optional = false): array
     {
         try { $json = SecretResolver::resolve($channel['secret_reference'] ?? null); }
         catch (Throwable $e) { if ($optional) { return []; } throw $e; }
+        if ($optional && $json === '') { return []; }
         $credentials = json_decode($json, true);
         if (!is_array($credentials)) { throw new InvalidArgumentException('Il segreto del canale deve contenere JSON valido.'); }
         return $credentials;

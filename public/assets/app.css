@@ -193,7 +193,6 @@ button,input,select,textarea{font:inherit}.icon{width:20px;height:20px;display:i
   body.print-table .print-target th{background:#e9edf2!important;font-size:6pt!important}
   body.print-table .print-target a{color:#111!important;text-decoration:none!important}
 }
-.module-card.not-licensed{opacity:.68;background:#f8fafc}.module-card.not-licensed .module-checkbox{cursor:not-allowed}.module-card.not-licensed .module-state small{color:#b45309}
 
 /* Workspace refinements: screen-only, preserving statutory print layouts. */
 @media screen {

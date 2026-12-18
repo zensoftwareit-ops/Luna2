@@ -77,42 +77,26 @@ final class Router
         PermissionGate::setCurrentPermission($permission);
         $gate = new PermissionGate($this->config['permissions'] ?? []);
         $roleAllowed = $gate->allows((string) (Auth::user()['role'] ?? ''), $permission);
-        $license = new LicenseService($this->db, Auth::organizationId());
-        $operationAllowed = $license->operationAllowed((string) ($policy['operation'] ?? 'READ'));
+        if (!$roleAllowed && $gate->enforcement() === 'enforce') {
+            $this->view->render('error', [
+                'title' => 'Accesso negato',
+                'message' => 'Il tuo profilo non dispone del permesso richiesto.',
+            ], 403);
+        }
+        if (!$roleAllowed) {
+            error_log(sprintf('Luna2 policy shadow: user=%d permission=%s role=deny', Auth::id(), $permission));
+        }
+
         $module = $policy['module'] ?? null;
-        $moduleAllowed = !is_string($module) || $module === '' || $license->moduleAllowed($module, (string) ($policy['operation'] ?? 'READ'));
-
-        if ($roleAllowed && $operationAllowed && $moduleAllowed) {
-            return;
-        }
-
-        $roleDenied = !$roleAllowed && $gate->enforcement() === 'enforce';
-        $licenseDenied = (!$operationAllowed || !$moduleAllowed) && $license->enforcement() === 'enforce';
-        if (!$roleDenied && !$licenseDenied) {
-            error_log(sprintf(
-                'Luna2 policy shadow: user=%d permission=%s role=%s module=%s operation=%s',
-                Auth::id(), $permission, $roleAllowed ? 'allow' : 'deny', (string) $module,
-                ($operationAllowed && $moduleAllowed) ? 'allow' : 'deny',
-            ));
-            return;
-        }
-
-        if ($licenseDenied && !$operationAllowed) {
+        $features = $this->config['features'] ?? [];
+        // A public webhook resolves its tenant from the channel, not a session.
+        if ($permission !== 'public' && Auth::check() && is_string($module) && isset($features[$module])
+            && !(new ModuleManager($this->db, $features, Auth::organizationId()))->enabled($module)) {
             $this->view->render('error', [
-                'title' => 'Modalità limitata',
-                'message' => 'La licenza consente consultazione ed esportazione, ma non nuove modifiche. Verifica lo stato della licenza.',
+                'title' => 'Modulo disattivato',
+                'message' => 'Questa funzione non è abilitata per l’azienda selezionata.',
             ], 403);
         }
-        if ($licenseDenied && !$moduleAllowed) {
-            $this->view->render('error', [
-                'title' => 'Modulo non incluso',
-                'message' => 'Questa funzione non è inclusa nel piano attivo.',
-            ], 403);
-        }
-        $this->view->render('error', [
-            'title' => 'Accesso negato',
-            'message' => 'Il tuo profilo non dispone del permesso richiesto.',
-        ], 403);
     }
 
     private function resolveDynamicPolicy(array $policy, array $matches): array

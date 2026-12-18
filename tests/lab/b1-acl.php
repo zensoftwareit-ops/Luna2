@@ -27,7 +27,11 @@ $hash = password_hash($secret, PASSWORD_ARGON2ID);
 $insert->execute([$orgA,'ACL Owner','owner@example.invalid',$hash,'OWNER']);
 $insert->execute([$orgA,'ACL Viewer','viewer@example.invalid',$hash,'VIEWER']);
 $owner = (int) $db->query("SELECT id FROM users WHERE email='owner@example.invalid'")->fetchColumn();
+$viewer = (int) $db->query("SELECT id FROM users WHERE email='viewer@example.invalid'")->fetchColumn();
 $ownerB = (int) $db->query("SELECT id FROM users WHERE role='SUPERUSER' LIMIT 1")->fetchColumn();
+$db->prepare("UPDATE users SET email='superuser@example.invalid', password_hash=? WHERE id=? AND role='SUPERUSER'")->execute([$hash,$ownerB]);
+$db->exec("INSERT INTO licenses(status,max_users,max_organizations,licensed_organization_id,modules_json)
+    VALUES ('REVOKED',1,1,$orgA,'[]')");
 foreach ([$orgA=>'LUNA-ACL-A', $orgB=>'LUNA-ACL-B'] as $org => $number) {
     $db->prepare("INSERT INTO documents (organization_id,document_type,number,fiscal_year,document_date,counterparty_type,counterparty_id,counterparty_name,total,status)
         VALUES (?,'SALES_INVOICE',?,2031,'2031-02-01','CUSTOMER',1,'ACL Synthetic',122,'ISSUED')")->execute([$org,$number]);
@@ -54,19 +58,22 @@ $proc = proc_open($options, [
 ], $pipes, $clone, array_replace(getenv(), [
     'DB_HOST'=>'127.0.0.1', 'DB_PORT'=>'33329','DB_DATABASE'=>'luna_b1_candidate','DB_USERNAME'=>'root','DB_PASSWORD'=>'',
     'APP_ENV'=>'local','APP_DEBUG'=>'false','APP_URL'=>"http://127.0.0.1:$port",
-    'LUNA_AUTHORIZATION_ENFORCEMENT'=>'enforce','LUNA_LICENSE_ENFORCEMENT'=>'shadow','SDI_DRIVER'=>'manual',
+    'LUNA_AUTHORIZATION_ENFORCEMENT'=>'enforce','LUNA_LICENSE_ENFORCEMENT'=>'enforce',
+    'LUNA_LICENSE_API_URL'=>'https://licensing-retired.example.invalid','SDI_DRIVER'=>'manual',
+    'LUNA_FIXTURE_WEBHOOK'=>$secret,
 ]), ['bypass_shell'=>true]);
 if (!is_resource($proc)) {
     throw new RuntimeException('Unable to start ACL HTTP lab.');
 }
 fclose($pipes[0]);
-$request = static function (string $path, string &$cookie, ?array $form = null) use ($port): array {
+$request = static function (string $path, string &$cookie, array|string|null $form = null, string $extraHeaders = '') use ($port): array {
     $headers = $cookie === '' ? '' : "Cookie: {$cookie}\r\n";
     if ($form !== null) {
-        $headers .= "Content-Type: application/x-www-form-urlencoded\r\n";
+        $type = is_array($form) ? 'application/x-www-form-urlencoded' : 'application/json';
+        $headers .= "Content-Type: $type\r\n";
     }
     $context = stream_context_create(['http'=>[
-        'method'=>$form === null ? 'GET' : 'POST','header'=>$headers,'content'=>$form === null ? '' : http_build_query($form),
+        'method'=>$form === null ? 'GET' : 'POST','header'=>$headers . $extraHeaders,'content'=>is_array($form) ? http_build_query($form) : ($form ?? ''),
         'ignore_errors'=>true,'follow_location'=>0,'timeout'=>3,
     ]]);
     $data = @file_get_contents("http://127.0.0.1:$port" . $path, false, $context);
@@ -120,6 +127,46 @@ try {
     $assert($code===200 && preg_match('/name="_token" value="([^"]+)"/', $page, $csrf)===1, 'imports form uses authenticated CSRF token');
     [$code] = $request('/settings/system/reset', $ownerCookie, ['_token'=>$csrf[1], 'confirmation'=>'RESET LUNA2']);
     $assert($code===403, 'company owner cannot reset the installation even with CSRF');
+    [$code] = $request('/settings/license', $ownerCookie);
+    $assert($code===404, 'B2 licensing screen is removed');
+    $request('/settings/users', $ownerCookie, ['_token'=>$csrf[1],'name'=>'B2 New User','email'=>'new@example.invalid','role'=>'VIEWER']);
+    $assert((int)$db->query("SELECT COUNT(*) FROM users WHERE organization_id=$orgA AND email='new@example.invalid' AND active=1")->fetchColumn()===1,
+        'B2 owner can create a user beyond the former commercial seat limit');
+    $db->exec("UPDATE users SET active=0 WHERE id=$viewer AND organization_id=$orgA");
+    $request("/settings/users/$viewer/toggle", $ownerCookie, ['_token'=>$csrf[1]]);
+    $assert((int)$db->query("SELECT active FROM users WHERE id=$viewer")->fetchColumn()===1,
+        'B2 activation beyond old limits still works');
+    $request('/settings/company', $ownerCookie, ['_token'=>$csrf[1],'business_name'=>'Unauthorized B2']);
+    $assert((int)$db->query("SELECT COUNT(*) FROM organizations WHERE business_name='Unauthorized B2'")->fetchColumn()===0,
+        'B2 removing company limits does not grant organization creation to a company owner');
+    $rootCookie = $login('superuser@example.invalid');
+    [$code,$page] = $request('/settings/company', $rootCookie);
+    $assert($code===200 && preg_match('/name="_token" value="([^"]+)"/', $page, $rootCsrf)===1, 'B2 superuser company form available');
+    $request('/settings/company', $rootCookie, ['_token'=>$rootCsrf[1],'business_name'=>'B2 Additional Organization']);
+    $assert((int)$db->query("SELECT COUNT(*) FROM organizations WHERE business_name='B2 Additional Organization'")->fetchColumn()===1,
+        'B2 superuser can create an organization beyond the former commercial limit');
+
+    $request('/settings/modules', $ownerCookie, ['_token'=>$csrf[1], 'modules'=>['sales']]);
+    [$code,$bytes] = $request($download($own), $ownerCookie);
+    $assert($code===403 && !str_contains($bytes, 'public only to A'), 'B2 disabling a module locally protects its direct download URL');
+    $request('/settings/modules', $ownerCookie, ['_token'=>$csrf[1], 'modules'=>['sales','imports']]);
+    [$code,$bytes] = $request($download($own), $ownerCookie);
+    $assert($code===200 && $bytes==='public only to A', 'B2 re-enabling locally restores access to the unchanged archive');
+    $db->exec("INSERT INTO ecommerce_channels (organization_id,name,platform,webhook_secret_reference) VALUES ($orgA,'B2 signed fixture','WOOCOMMERCE','ENV:LUNA_FIXTURE_WEBHOOK')");
+    $channel = (int)$db->lastInsertId();
+    $body = '{"id":"b2-fixture"}';
+    $signedHeaders = 'X-WC-Webhook-Signature: ' . base64_encode(hash_hmac('sha256',$body,$secret,true)) . "\r\n";
+    [$code] = $request("/webhooks/ecommerce/$channel", $anonymous, $body, $signedHeaders);
+    $assert($code===404, 'B2 a webhook cannot start jobs while its tenant module is disabled');
+    $request('/settings/modules', $ownerCookie, ['_token'=>$csrf[1], 'modules'=>['sales','imports','ecommerce']]);
+    [$code] = $request("/webhooks/ecommerce/$channel", $anonymous, $body, $signedHeaders);
+    $assert($code===202 && (int)$db->query("SELECT COUNT(*) FROM ecommerce_sync_queue WHERE ecommerce_channel_id=$channel AND organization_id=$orgA")->fetchColumn()===1,
+        "B2 an authenticated marketplace webhook still queues locally without relying on licensing (HTTP $code)");
+    $db->exec("INSERT INTO ecommerce_channels (organization_id,name,platform) VALUES ($orgA,'B2 fixture without key','WOOCOMMERCE')");
+    $missingKey = (int)$db->lastInsertId();
+    [$code] = $request("/webhooks/ecommerce/$missingKey", $anonymous, '{"id":"b2-no-key"}');
+    $assert($code!==202 && (int)$db->query("SELECT COUNT(*) FROM ecommerce_sync_queue WHERE ecommerce_channel_id=$missingKey")->fetchColumn()===0,
+        'B2 a channel without a webhook key never queues a request');
 } finally {
     proc_terminate($proc);
     proc_close($proc);

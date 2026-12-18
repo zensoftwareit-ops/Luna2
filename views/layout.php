@@ -58,7 +58,6 @@ $initials = mb_strtoupper(mb_substr($initials, 0, 2));
                 <a class="nav-link<?= $active('/settings/company') ?>" href="/settings/company"><?= View::icon('briefcase') ?><span>Aziende e utenti</span></a>
                 <a class="nav-link<?= $active('/settings/modules') ?>" href="/settings/modules"><?= View::icon('settings') ?><span>Gestione moduli</span></a>
                 <a class="nav-link<?= $active('/settings/system') ?>" href="/settings/system"><?= View::icon('check') ?><span>Stato del sistema</span></a>
-                <a class="nav-link<?= $active('/settings/license') ?>" href="/settings/license"><?= View::icon('key') ?><span>Licenza</span></a>
             <?php else: ?>
             <a class="nav-link<?= $active('/dashboard') ?>" href="/dashboard"><?= View::icon('home') ?><span>Dashboard</span></a>
             <?php if (Auth::isAdmin()): ?>

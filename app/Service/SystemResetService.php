@@ -14,6 +14,7 @@ final class SystemResetService
         'migrations',
         'migration_steps',
         'instance_identity',
+        // Legacy archive kept for recovery. Never consulted by the runtime.
         'licenses',
         'license_modules',
         'license_module_history',
@@ -56,6 +57,8 @@ final class SystemResetService
             }
 
             if (!$keepUsers) {
+                // Maintain archival foreign-key consistency during this
+                // explicitly destructive operation; no policy reads these rows.
                 if (in_array('licenses', $tables, true)) {
                     $statement = $this->db->prepare(
                         'UPDATE licenses SET licensed_organization_id = NULL
