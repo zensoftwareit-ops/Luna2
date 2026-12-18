@@ -32,8 +32,9 @@ final class EcommerceService
         $processed = 0; $failed = 0;
         $items = $this->all("SELECT * FROM ecommerce_sync_queue WHERE organization_id = ? AND status IN ('QUEUED','RETRY') AND available_at <= NOW() ORDER BY id LIMIT " . max(1, min(50, $limit)), [$this->organizationId]);
         foreach ($items as $item) {
-            $claim = $this->db->prepare("UPDATE ecommerce_sync_queue SET status = 'RUNNING', attempts = attempts + 1, locked_at = NOW(), updated_at = NOW() WHERE id = ? AND status IN ('QUEUED','RETRY')");
-            $claim->execute([$item['id']]);
+            $claim = $this->db->prepare("UPDATE ecommerce_sync_queue SET status = 'RUNNING', attempts = attempts + 1, locked_at = NOW(), updated_at = NOW()
+                WHERE id = ? AND organization_id = ? AND attempts = ? AND status IN ('QUEUED','RETRY') AND available_at <= NOW()");
+            $claim->execute([$item['id'], $this->organizationId, $item['attempts']]);
             if ($claim->rowCount() !== 1) { continue; }
             try {
                 $channel = $this->channel((int) $item['ecommerce_channel_id']);
@@ -55,9 +56,10 @@ final class EcommerceService
                 $attempt = (int) $item['attempts'] + 1;
                 $status = $attempt >= 5 ? 'FAILED' : 'RETRY';
                 $delay = min(720, 5 * (2 ** min(7, $attempt)));
-                $availableAt = date('Y-m-d H:i:s', time() + $delay * 60);
-                $this->db->prepare('UPDATE ecommerce_sync_queue SET status = ?, available_at = ?, error_message = ?, updated_at = NOW() WHERE id = ?')
-                    ->execute([$status, $availableAt, mb_substr($exception->getMessage(), 0, 2000), $item['id']]);
+                // Queue selection uses database NOW(); compute the backoff on
+                // that same clock even when PHP uses a different time zone.
+                $this->db->prepare('UPDATE ecommerce_sync_queue SET status = ?, available_at = DATE_ADD(NOW(), INTERVAL ? MINUTE), error_message = ?, updated_at = NOW() WHERE id = ? AND organization_id = ?')
+                    ->execute([$status, $delay, mb_substr($exception->getMessage(), 0, 2000), $item['id'], $this->organizationId]);
                 $this->db->prepare("UPDATE ecommerce_channels SET status = 'ERROR', last_error = ?, updated_at = NOW() WHERE id = ?")
                     ->execute([mb_substr($exception->getMessage(), 0, 2000), $item['ecommerce_channel_id']]);
                 $failed++;

@@ -1,0 +1,5 @@
+protocollo;data;codice_conto;dare;avere;descrizione
+B0-A;2031-02-01;110001;122,00;0,00;Incasso sintetico
+B0-A;2031-02-01;610001;0,00;122,00;Ricavo sintetico
+B0-B;2031-02-02;110001;10,00;0,00;Non quadra
+B0-B;2031-02-02;610001;0,00;9,00;Non quadra

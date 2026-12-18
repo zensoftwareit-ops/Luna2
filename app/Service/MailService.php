@@ -52,8 +52,9 @@ final class MailService
         $failed = 0;
         $messages = $this->all("SELECT * FROM outbound_emails WHERE organization_id = ? AND status IN ('QUEUED','RETRY') AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) ORDER BY id LIMIT " . max(1, min(100, $limit)), [$this->organizationId]);
         foreach ($messages as $message) {
-            $claim = $this->db->prepare("UPDATE outbound_emails SET status = 'SENDING', attempts = attempts + 1, updated_at = NOW() WHERE id = ? AND organization_id = ? AND status IN ('QUEUED','RETRY')");
-            $claim->execute([$message['id'], $this->organizationId]);
+            $claim = $this->db->prepare("UPDATE outbound_emails SET status = 'SENDING', attempts = attempts + 1, updated_at = NOW()
+                WHERE id = ? AND organization_id = ? AND attempts = ? AND status IN ('QUEUED','RETRY') AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())");
+            $claim->execute([$message['id'], $this->organizationId, $message['attempts']]);
             if ($claim->rowCount() !== 1) {
                 continue;
             }
@@ -80,9 +81,8 @@ final class MailService
                 $attempts = (int) $message['attempts'] + 1;
                 $status = $attempts >= (int) $settings['max_attempts'] ? 'FAILED' : 'RETRY';
                 $delay = min(1440, 5 * (2 ** min(8, $attempts)));
-                $nextAttempt = date('Y-m-d H:i:s', time() + $delay * 60);
-                $this->db->prepare('UPDATE outbound_emails SET status = ?, next_attempt_at = ?, error_message = ?, updated_at = NOW() WHERE id = ?')
-                    ->execute([$status, $nextAttempt, mb_substr($exception->getMessage(), 0, 2000), $message['id']]);
+                $this->db->prepare('UPDATE outbound_emails SET status = ?, next_attempt_at = DATE_ADD(NOW(), INTERVAL ? MINUTE), error_message = ?, updated_at = NOW() WHERE id = ? AND organization_id = ?')
+                    ->execute([$status, $delay, mb_substr($exception->getMessage(), 0, 2000), $message['id'], $this->organizationId]);
                 $failed++;
             }
         }

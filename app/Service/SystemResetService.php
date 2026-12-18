@@ -12,6 +12,7 @@ final class SystemResetService
 {
     private const PROTECTED_TABLES = [
         'migrations',
+        'migration_steps',
         'instance_identity',
         'licenses',
         'license_modules',
@@ -142,17 +143,30 @@ final class SystemResetService
     /** @return array<int,string> */
     private function applicationTables(): array
     {
+        $known = ['migration_steps' => true];
+        foreach (glob($this->basePath . '/database/migrations/*.sql') ?: [] as $file) {
+            $sql = file_get_contents($file);
+            if ($sql === false) {
+                throw new RuntimeException('Migrazioni non leggibili: azzeramento annullato.');
+            }
+            preg_match_all('/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_]+)\s*\(/mi', $sql, $matches);
+            foreach ($matches[1] as $table) {
+                $known[$table] = true;
+            }
+        }
         $statement = $this->db->query(
-            "SELECT TABLE_NAME
+            "SELECT TABLE_NAME, ENGINE
              FROM information_schema.TABLES
              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
              ORDER BY TABLE_NAME"
         );
-        $tables = array_map('strval', $statement->fetchAll(PDO::FETCH_COLUMN));
-        foreach ($tables as $table) {
-            if (!preg_match('/^[A-Za-z0-9_]+$/', $table)) {
-                throw new RuntimeException('Nome tabella non valido durante il ripristino.');
+        $tables = [];
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $table = (string) $row['TABLE_NAME'];
+            if (!isset($known[$table]) || strcasecmp((string) $row['ENGINE'], 'InnoDB') !== 0) {
+                throw new RuntimeException('Schema con tabelle non riconosciute o non transazionali: azzeramento annullato.');
             }
+            $tables[] = $table;
         }
         return $tables;
     }

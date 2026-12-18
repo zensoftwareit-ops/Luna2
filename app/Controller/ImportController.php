@@ -187,13 +187,60 @@ final class ImportController extends BaseController
         $q->execute([(int)$id,Auth::organizationId()]); $file=$q->fetch();
         $root=realpath($this->config['app']['storage_path'].'/imports');
         $path=$file && $root && !empty($file['stored_relative_path']) ? realpath($root.'/'.$file['stored_relative_path']) : false;
-        if (!$path || !str_starts_with($path,$root.DIRECTORY_SEPARATOR) || !is_file($path) || !hash_equals($file['checksum_sha256'],hash_file('sha256',$path))) {
+        $stream = $path && str_starts_with($path,$root.DIRECTORY_SEPARATOR) && is_file($path)
+            ? $this->verifiedDownload($path, (int) $file['file_size'], (string) $file['checksum_sha256'])
+            : null;
+        if ($stream === null) {
             $this->redirect('/imports','Originale non disponibile o integrità non verificata.','error');
         }
         header('Content-Type: application/octet-stream');
         header('Content-Disposition: attachment; filename="originale.'.preg_replace('/[^a-z0-9]/i','',pathinfo($file['filename'],PATHINFO_EXTENSION)).'"; filename*=UTF-8\'\''.rawurlencode($file['filename']));
         header('X-Content-Type-Options: nosniff'); header('Cache-Control: private, no-store');
-        header('Content-Length: '.filesize($path)); readfile($path); exit;
+        header('Content-Length: '.$file['file_size']);
+        fpassthru($stream);
+        fclose($stream);
+        exit;
+    }
+
+    /** @return resource|null A private stream containing exactly the verified bytes. */
+    private function verifiedDownload(string $path, int $size, string $checksum)
+    {
+        if ($size < 0 || !preg_match('/^[a-f0-9]{64}$/D', $checksum)) {
+            return null;
+        }
+        $source = @fopen($path, 'rb');
+        if ($source === false) {
+            return null;
+        }
+        $copy = @fopen('php://temp/maxmemory:1048576', 'w+b');
+        if ($copy === false) {
+            fclose($source);
+            return null;
+        }
+        $valid = false;
+        try {
+            $digest = hash_init('sha256');
+            $remaining = $size;
+            while ($remaining > 0) {
+                $chunk = @fread($source, min(65536, $remaining));
+                if ($chunk === false || $chunk === '' || @fwrite($copy, $chunk) !== strlen($chunk)) {
+                    return null;
+                }
+                hash_update($digest, $chunk);
+                $remaining -= strlen($chunk);
+            }
+            // Validate and serve the same bytes; do not reopen the path after hashing.
+            if (@fread($source, 1) !== '' || !feof($source) || !hash_equals($checksum, hash_final($digest)) || !rewind($copy)) {
+                return null;
+            }
+            $valid = true;
+            return $copy;
+        } finally {
+            fclose($source);
+            if (!$valid) {
+                fclose($copy);
+            }
+        }
     }
 
     private function guard(): void

@@ -1,12 +1,12 @@
-# Ripristino completo di Luna2
+# Azzeramento dei dati Luna2
 
-La funzione è disponibile esclusivamente al superuser in **Stato del sistema → Ripristino completo del sistema**.
+La funzione distruttiva è disponibile esclusivamente al superuser in **Stato del sistema → Azzera i dati Luna2**. Non ripristina backup e non va usata per tornare alla versione precedente. Per il recupero su copie isolate vedere [Verifica B1 di ripristino](B1_RECOVERY.md).
 
 ## Dati sempre conservati
 
 - superuser che esegue l'operazione;
 - organizzazione tecnica `Luna2 Platform` del superuser;
-- migrazioni applicate;
+- migrazioni applicate e storico dei singoli passi di migrazione;
 - identità dell'installazione;
 - licenza, moduli licenziati, storico e override della licenza;
 - log tecnici su filesystem e sessione corrente.

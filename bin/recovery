@@ -1,0 +1,68 @@
+<?php
+declare(strict_types=1);
+
+use Luna\Service\RecoveryCheckpoint;
+
+if (PHP_SAPI !== 'cli') {
+    exit(2);
+}
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+function loadRecoveryCheckpoint(string $path): array
+{
+    if (!is_file($path) || is_link($path)) {
+        throw new RuntimeException('Checkpoint non disponibile.');
+    }
+    $json = file_get_contents($path, false, null, 0, 20 * 1024 * 1024 + 1);
+    if ($json === false || strlen($json) > 20 * 1024 * 1024) {
+        throw new RuntimeException('Checkpoint non leggibile o oltre il limite.');
+    }
+    $data = json_decode($json, true, 8, JSON_THROW_ON_ERROR);
+    if (!is_array($data)) {
+        throw new RuntimeException('Checkpoint non valido.');
+    }
+    return $data;
+}
+
+try {
+    if ($argc === 5 && $argv[1] === 'compare') {
+        $result = RecoveryCheckpoint::compare(
+            loadRecoveryCheckpoint($argv[2]),
+            loadRecoveryCheckpoint($argv[3]),
+            loadRecoveryCheckpoint($argv[4])
+        );
+        echo json_encode($result, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
+        exit($result['status'] === 'MATCH_FROZEN_REFERENCE' ? 0 : 1);
+    }
+
+    // Only the isolated Windows B1 lab local instance is supported for capture.
+    // No application environment file, secret file or arbitrary DSN is loaded.
+    if ($argc !== 7 || $argv[1] !== 'capture-lab' || !preg_match('/\Aluna_b1_[a-z0-9_]{1,32}\z/', $argv[3])
+        || !preg_match('/\A[a-f0-9]{24}\z/', $argv[5]) || !is_file($argv[4] . '/.luna-b1-' . $argv[5])) {
+        throw new RuntimeException('Uso: recovery compare PRIMA RIFERIMENTO_FERMO CANDIDATO; capture-lab FASE SCHEMA RADICE NONCE STORAGE.');
+    }
+    [,,, $schema, $lab, $nonce, $storage] = $argv;
+    $root = realpath($lab);
+    $files = realpath($storage);
+    if ($root === false || $files === false || is_link($storage) || !str_starts_with($files, $root . DIRECTORY_SEPARATOR)) {
+        throw new RuntimeException('Storage non appartenente al laboratorio.');
+    }
+    $db = new PDO('mysql:host=127.0.0.1;port=33329;dbname=' . $schema . ';charset=utf8mb4', 'root', '', [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::MYSQL_ATTR_USE_BUFFERED_QUERY => false,
+        PDO::ATTR_TIMEOUT => 2,
+    ]);
+    $datadir = $db->query('SELECT @@datadir')->fetchAll(PDO::FETCH_COLUMN)[0];
+    if (realpath($datadir) !== realpath($root . DIRECTORY_SEPARATOR . $nonce)) {
+        throw new RuntimeException('Il database non corrisponde al laboratorio previsto.');
+    }
+    $result = RecoveryCheckpoint::capture($db, $files, $argv[2]);
+    echo json_encode($result, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
+} catch (RuntimeException $exception) {
+    // Do not echo driver errors, row values, raw JSON or paths.
+    $safe = get_class($exception) === RuntimeException::class;
+    fwrite(STDERR, ($safe ? $exception->getMessage() : 'Verifica non completata: controllare copie e prerequisiti.') . PHP_EOL);
+    exit(2);
+} catch (Throwable) {
+    fwrite(STDERR, "Verifica non completata: controllare copie e prerequisiti.\n");
+    exit(2);
+}
