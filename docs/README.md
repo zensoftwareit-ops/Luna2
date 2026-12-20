@@ -29,6 +29,7 @@ Stato verificato sul branch `luna2-php` il **14 ottobre 2026**. Questo indice di
 - [ERP_PARITY_RELEASE.md](ERP_PARITY_RELEASE.md): collaudo applicativo esteso.
 - [SECURITY.md](SECURITY.md): sicurezza operativa e attività prima della produzione.
 - [COLLAUDO_MACRO_PLESK.md](COLLAUDO_MACRO_PLESK.md) e [B2_IMPLEMENTAZIONE.md](B2_IMPLEMENTAZIONE.md): installazione isolata dei candidati Macro e dismissione lato Luna2.
+- [B3_GUIDA_PRATICA.md](B3_GUIDA_PRATICA.md), [B3_IMPLEMENTAZIONE.md](B3_IMPLEMENTAZIONE.md) e [B3_RELEASE_NOTES.md](B3_RELEASE_NOTES.md): confronto visivo, collaudo, readiness e procedura ordinaria delle note utente.
 - [LICENSE_API_CONTRACT.md](LICENSE_API_CONTRACT.md) e [LICENSING_IMPLEMENTATION.md](LICENSING_IMPLEMENTATION.md): archivio del vecchio licensing, non configurazione di B2.
 
 ## Documenti progettuali

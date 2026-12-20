@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{7,40}\z')][string]$Commit,
-    [Parameter(Mandatory)][ValidateSet('B1','B2')][string]$Milestone,
+    [Parameter(Mandatory)][ValidateSet('B1','B2','B3')][string]$Milestone,
     [Parameter(Mandatory)][string]$ComposerPhar,
     [string]$Php = 'php'
 )
@@ -30,6 +30,10 @@ git -C $repo archive --format=zip --output=$source $ref
 if ($LASTEXITCODE) { throw 'git archive failed.' }
 Expand-Archive -LiteralPath $source -DestinationPath $expanded
 if (Test-Path -LiteralPath (Join-Path $expanded '.env')) { throw 'Private environment file in archive.' }
+if (Test-Path -LiteralPath (Join-Path $expanded 'tests/lab/check-release-catalog.php')) {
+    & $phpPath @opts (Join-Path $expanded 'tests/lab/check-release-catalog.php')
+    if ($LASTEXITCODE) { throw 'Release catalog validation failed.' }
+}
 $env:COMPOSER_DISABLE_NETWORK = '1'
 & $phpPath @opts $composer --working-dir=$expanded install --prefer-dist --no-interaction --no-scripts --no-plugins --no-dev
 if ($LASTEXITCODE) { throw 'Offline Composer installation failed; check the cache and lock.' }

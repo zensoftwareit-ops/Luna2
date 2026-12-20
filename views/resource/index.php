@@ -53,7 +53,7 @@ $exportQuery = http_build_query(array_filter([
 
 <section class="list-toolbar professional-toolbar">
     <form method="get" class="search-form grow">
-        <span class="search-control"><?= View::icon('search') ?><input type="search" name="q" value="<?= View::e($search) ?>" placeholder="Cerca in <?= View::e(mb_strtolower($module['title'])) ?>…" autocomplete="off"></span>
+        <span class="search-control"><?= View::icon('search') ?><input type="search" name="q" aria-label="Cerca in <?= View::e($module['title']) ?>" value="<?= View::e($search) ?>" placeholder="Cerca in <?= View::e(mb_strtolower($module['title'])) ?>…" autocomplete="off"></span>
         <?php foreach ($filters as $field => $value): if ($value === '' || $value === null) continue; ?>
             <input type="hidden" name="filters[<?= View::e($field) ?>]" value="<?= View::e($value) ?>">
         <?php endforeach; ?>
@@ -63,20 +63,16 @@ $exportQuery = http_build_query(array_filter([
         <input type="hidden" name="direction" value="<?= View::e($direction) ?>">
         <button class="button" type="submit">Cerca</button>
     </form>
-    <?php if ($filterFields): ?>
-        <button class="button ghost<?= $filterCount ? ' has-filter' : '' ?>" type="button" data-filter-toggle>
-            <?= View::icon('settings') ?> Filtri<?= $filterCount ? ' (' . $filterCount . ')' : '' ?>
-        </button>
-    <?php endif; ?>
-    <div class="export-actions" aria-label="Esporta elenco">
+    <details class="luna-export"><summary class="button ghost"><?= View::icon('download') ?> Esporta risultati</summary><nav aria-label="Formati di esportazione">
         <a class="button ghost" href="/r/<?= View::e($slug) ?>/export/pdf?<?= View::e($exportQuery) ?>">PDF</a>
         <a class="button ghost" href="/r/<?= View::e($slug) ?>/export/xlsx?<?= View::e($exportQuery) ?>">XLSX</a>
         <a class="button ghost" href="/r/<?= View::e($slug) ?>/export/csv?<?= View::e($exportQuery) ?>">CSV</a>
-    </div>
+    </nav></details>
 </section>
 
 <?php if ($filterFields): ?>
-    <section class="filter-panel<?= $filterCount ? ' open' : '' ?>" data-filter-panel>
+    <details class="card luna-resource-filters" <?= $filterCount ? 'open' : '' ?>>
+        <summary><?= View::icon('settings') ?> Filtri<?= $filterCount ? ' applicati (' . $filterCount . ')' : '' ?></summary>
         <form method="get" class="filter-grid">
             <input type="hidden" name="q" value="<?= View::e($search) ?>">
             <?php foreach ($filterFields as $field => $settings): $value = $filters[$field] ?? ''; ?>
@@ -101,20 +97,24 @@ $exportQuery = http_build_query(array_filter([
             <?php endforeach; ?>
             <div class="filter-actions"><a class="button ghost" href="/r/<?= View::e($slug) ?>">Azzera</a><button class="button primary" type="submit">Applica filtri</button></div>
         </form>
-    </section>
+    </details>
 <?php endif; ?>
 
 <div class="collection-actions">
-    <form id="bulk-form" method="post" action="/r/<?= View::e($slug) ?>/bulk" class="bulk-form">
+    <section class="luna-bulk-bar" aria-label="Operazioni massive">
+    <p class="luna-note">Seleziona le righe di questa pagina oppure esporta tutti i risultati dai filtri applicati.</p>
+    <form id="bulk-form" method="post" action="/r/<?= View::e($slug) ?>/bulk" class="bulk-form" data-bulk-confirm>
         <input type="hidden" name="_token" value="<?= $token ?>">
-        <span data-selection-count>0 selezionati</span>
+        <span role="status" data-selection-count>0 selezionati</span>
         <select name="operation" aria-label="Operazione sulla selezione" required>
             <option value="">Operazione massiva…</option>
             <option value="export">Esporta selezione</option>
             <?php if (isset($module['fields']['active'])): ?><option value="activate">Attiva</option><option value="deactivate">Disattiva</option><?php endif; ?>
         </select>
-        <button class="button compact-button" type="submit" disabled data-bulk-submit>Applica</button>
+        <button class="button compact-button" type="submit" data-bulk-submit data-no-busy>Applica alla selezione</button>
+        <button class="button ghost compact-button" type="button" data-selection-clear hidden>Azzera selezione</button>
     </form>
+    </section>
     <details class="save-view-control">
         <summary class="button ghost">Salva vista</summary>
         <form method="post" action="/workspace/views">
@@ -130,7 +130,7 @@ $exportQuery = http_build_query(array_filter([
 </div>
 
 <section class="card data-card">
-    <div class="table-wrap">
+    <div class="table-wrap luna-table-region" tabindex="0" role="region" aria-label="Elenco <?= View::e($module['title']) ?>">
         <table class="selectable-table">
             <thead>
             <tr>
@@ -181,12 +181,12 @@ $exportQuery = http_build_query(array_filter([
             <a class="button ghost compact-button<?= $page <= 1 ? ' disabled' : '' ?>" <?= $page > 1 ? 'href="' . View::e($url(['page' => $page - 1])) . '"' : 'aria-disabled="true"' ?>>Precedente</a>
             <a class="button ghost compact-button<?= $page >= $pages ? ' disabled' : '' ?>" <?= $page < $pages ? 'href="' . View::e($url(['page' => $page + 1])) . '"' : 'aria-disabled="true"' ?>>Successiva</a>
         </div>
-        <form method="get">
+        <form method="get" class="luna-pagination-form">
             <?php foreach ($currentQuery as $key => $value): if ($key === 'per_page' || is_array($value)) continue; ?><input type="hidden" name="<?= View::e($key) ?>" value="<?= View::e($value) ?>"><?php endforeach; ?>
             <?php foreach ($currentQuery['filters'] ?? [] as $key => $value): ?><input type="hidden" name="filters[<?= View::e($key) ?>]" value="<?= View::e($value) ?>"><?php endforeach; ?>
             <?php foreach ($currentQuery['date_from'] ?? [] as $key => $value): ?><input type="hidden" name="date_from[<?= View::e($key) ?>]" value="<?= View::e($value) ?>"><?php endforeach; ?>
             <?php foreach ($currentQuery['date_to'] ?? [] as $key => $value): ?><input type="hidden" name="date_to[<?= View::e($key) ?>]" value="<?= View::e($value) ?>"><?php endforeach; ?>
-            <label>Righe <select name="per_page" onchange="this.form.submit()"><?php foreach ([25, 50, 100, 250] as $size): ?><option value="<?= $size ?>" <?= $perPage === $size ? 'selected' : '' ?>><?= $size ?></option><?php endforeach; ?></select></label>
+            <label>Righe per pagina <select name="per_page"><?php foreach ([25, 50, 100, 250] as $size): ?><option value="<?= $size ?>" <?= $perPage === $size ? 'selected' : '' ?>><?= $size ?></option><?php endforeach; ?></select></label><button class="button ghost compact-button" type="submit">Aggiorna</button>
         </form>
     </nav>
 <?php endif; ?>

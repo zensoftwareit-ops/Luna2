@@ -52,16 +52,18 @@ $damaged = $fixture($orgA,$owner,'damaged','substituted','original123');
 
 $port = 38029;
 $options = [PHP_BINARY, '-n', '-d', 'extension_dir=' . dirname(PHP_BINARY) . DIRECTORY_SEPARATOR . 'ext',
-    '-d','extension=pdo_mysql','-d','extension=mbstring','-S',"127.0.0.1:$port",'-t','public','public/index.php'];
-$proc = proc_open($options, [
-    0 => ['pipe','r'], 1 => ['file',$temp . '/http.out','w'], 2 => ['file',$temp . '/http.err','w'],
-], $pipes, $clone, array_replace(getenv(), [
+    '-d','extension=pdo_mysql','-d','extension=mbstring','-d','extension=zip','-d','extension=gd','-d','extension=fileinfo',
+    '-S',"127.0.0.1:$port",'-t','public', __DIR__ . '/fixtures/browser-router.php'];
+$httpEnv = array_replace(getenv(), [
     'DB_HOST'=>'127.0.0.1', 'DB_PORT'=>'33329','DB_DATABASE'=>'luna_b1_candidate','DB_USERNAME'=>'root','DB_PASSWORD'=>'',
     'APP_ENV'=>'local','APP_DEBUG'=>'false','APP_URL'=>"http://127.0.0.1:$port",
     'LUNA_AUTHORIZATION_ENFORCEMENT'=>'enforce','LUNA_LICENSE_ENFORCEMENT'=>'enforce',
     'LUNA_LICENSE_API_URL'=>'https://licensing-retired.example.invalid','SDI_DRIVER'=>'manual',
     'LUNA_FIXTURE_WEBHOOK'=>$secret,
-]), ['bypass_shell'=>true]);
+]);
+$proc = proc_open($options, [
+    0 => ['pipe','r'], 1 => ['file',$temp . '/http.out','w'], 2 => ['file',$temp . '/http.err','w'],
+], $pipes, $clone, $httpEnv, ['bypass_shell'=>true]);
 if (!is_resource($proc)) {
     throw new RuntimeException('Unable to start ACL HTTP lab.');
 }
@@ -120,7 +122,8 @@ try {
     [$code,$bytes] = $request($download($own), $viewerCookie);
     $assert($code === 403 && !str_contains($bytes,'public only to A'), 'viewer cannot download DATEV originals even when export permission is broad');
     [$code,$csv] = $request('/documents/invoices/export/csv?from=2031-01-01&to=2031-12-31', $ownerCookie);
-    $assert($code===200 && str_contains($csv, 'LUNA-ACL-A') && !str_contains($csv, 'LUNA-ACL-B'), 'invoice CSV export is tenant scoped');
+    $assert($code===200 && str_contains($csv, 'LUNA-ACL-A') && !str_contains($csv, 'LUNA-ACL-B') && !str_contains($csv,'Warning'),
+        'invoice CSV export is tenant scoped and sends no rendering warnings');
     [$code] = $request('/settings/system/reset', $ownerCookie, ['confirmation'=>'RESET LUNA2']);
     $assert($code===419, 'destructive action without CSRF is rejected');
     [$code,$page] = $request('/imports', $ownerCookie);
@@ -167,6 +170,71 @@ try {
     [$code] = $request("/webhooks/ecommerce/$missingKey", $anonymous, '{"id":"b2-no-key"}');
     $assert($code!==202 && (int)$db->query("SELECT COUNT(*) FROM ecommerce_sync_queue WHERE ecommerce_channel_id=$missingKey")->fetchColumn()===0,
         'B2 a channel without a webhook key never queues a request');
+
+    $notes = '/help/whats-new';
+    [$code] = $request($notes . '/pending', $anonymous);
+    $assert($code === 302, 'L29 anonymous request cannot read the catalog');
+    [$code, $pending] = $request($notes . '/pending', $ownerCookie);
+    $assert($code === 200 && str_contains($pending, 'luna-000001') && str_contains($pending, 'Controlla l’anteprima'), 'L29 first launch offers visible current notes');
+    [$code, $viewerNotes] = $request($notes, $viewerCookie);
+    $assert($code === 200 && str_contains($viewerNotes, 'Novità di Luna') && !str_contains($viewerNotes, 'Controlla l’anteprima'), 'L29 archive is server-rendered but excludes content denied by the legacy route role');
+    [$code, $viewerNotes] = $request($notes . '/pending', $viewerCookie);
+    $assert($code === 200 && !str_contains($viewerNotes, 'Controlla l’anteprima'), 'L29 pending payload contains no inaccessible note');
+    [$code] = $request($notes . '/acknowledge', $ownerCookie, ['release'=>'luna-000001']);
+    $assert($code === 419, 'L29 acknowledgement requires CSRF');
+    [$code] = $request($notes . '/acknowledge', $ownerCookie, ['_token'=>$csrf[1],'release'=>'luna-999999']);
+    $assert($code === 404, 'L29 rejects acknowledgements for undistributed releases');
+    $newDevice = $login('owner@example.invalid');
+    [$code, $body] = $request($notes . '/defer', $ownerCookie, ['_token'=>$csrf[1]]);
+    $assert($code === 200 && $db->query('SELECT COUNT(*) FROM release_acknowledgements')->fetchColumn() == 0, 'L29 defer saves no acknowledgement');
+    [, $body] = $request($notes . '/pending', $ownerCookie);
+    [, $otherBody] = $request($notes . '/pending', $newDevice);
+    $assert(json_decode($body, true)['releases'] === [] && count(json_decode($otherBody, true)['releases']) === 1,
+        'L29 postponement lasts only for the current session');
+    [$code, $body] = $request($notes . '/acknowledge', $ownerCookie, ['_token'=>$csrf[1],'release'=>'luna-000001','user_id'=>$viewer,'organization_id'=>$orgB]);
+    $assert($code === 200 && json_decode($body, true)['saved'] === true, 'L29 authenticated CSRF write confirms for the session user only');
+    $db->exec("UPDATE release_acknowledgements SET seen_at='2026-01-03 04:05:06' WHERE user_id=$owner");
+    $request($notes . '/acknowledge', $ownerCookie, ['_token'=>$csrf[1],'release'=>'luna-000001']);
+    $assert($db->query("SELECT CONCAT(user_id, ':', seen_at) FROM release_acknowledgements")->fetchAll(PDO::FETCH_COLUMN) === ["$owner:2026-01-03 04:05:06"],
+        'L29 duplicate acknowledgement never refreshes its first timestamp or writes to someone else');
+    [, $body] = $request($notes . '/pending', $newDevice);
+    [, $viewerPending] = $request($notes . '/pending', $viewerCookie);
+    $assert(json_decode($body, true)['releases'] === [] && count(json_decode($viewerPending, true)['releases']) === 1,
+        'L29 confirmation persists across sessions without marking another user');
+    $db->exec('RENAME TABLE release_acknowledgements TO release_acknowledgements_fixture');
+    try {
+        [, $body] = $request($notes . '/pending', $viewerCookie);
+        [$archive] = $request($notes, $viewerCookie);
+        [$normal] = $request('/dashboard', $ownerCookie);
+        [$failedSave] = $request($notes . '/acknowledge', $ownerCookie, ['_token'=>$csrf[1],'release'=>'luna-000001']);
+        $assert(json_decode($body, true)['releases'] === [] && $archive === 200 && $normal === 200 && $failedSave === 503,
+            'L29 absent migration leaves dashboard and archive usable and does not claim the write succeeded');
+    } finally {
+        $db->exec('RENAME TABLE release_acknowledgements_fixture TO release_acknowledgements');
+    }
+
+    require __DIR__ . '/b3-catalog-cases.php';
+    if ($browserRunner = getenv('LUNA_B3_BROWSER_RUNNER')) {
+        $db->prepare('DELETE FROM release_acknowledgements WHERE user_id = ?')->execute([$owner]);
+        $db->exec("INSERT INTO module_settings (organization_id,module_key,enabled) VALUES ($orgA,'anagraphics',1) ON DUPLICATE KEY UPDATE enabled=1");
+        $db->exec("INSERT INTO customers (organization_id,code,business_name) VALUES ($orgA,'B3-EXAMPLE','Cliente dimostrativo B3')");
+        $options[array_search("127.0.0.1:$port", $options, true)] = '127.0.0.1:38032';
+        $b2 = proc_open($options, [0=>['pipe','r'],1=>['file',$temp.'/b2-http.out','w'],2=>['file',$temp.'/b2-http.err','w']],
+            $b2Pipes, $temp.'/baseline-b2', array_replace($httpEnv, ['APP_URL'=>'http://127.0.0.1:38032']), ['bypass_shell'=>true]);
+        if (!is_resource($b2)) { throw new RuntimeException('Unable to start B2 baseline.'); }
+        fclose($b2Pipes[0]);
+        try {
+            $procBrowser = proc_open(['node', $browserRunner], [0=>['pipe','r'],1=>STDOUT,2=>STDERR], $browserPipes, null, array_replace(getenv(), [
+                'LUNA_B3_BROWSER_USER' => 'owner@example.invalid', 'LUNA_B3_BROWSER_PASSWORD' => $secret,
+            ]), ['bypass_shell'=>true]);
+            if (!is_resource($procBrowser)) { throw new RuntimeException('Unable to start browser lab runner.'); }
+            fclose($browserPipes[0]);
+            $assert(proc_close($procBrowser) === 0, 'B3 browser regression and screenshots');
+        } finally {
+            proc_terminate($b2);
+            proc_close($b2);
+        }
+    }
 } finally {
     proc_terminate($proc);
     proc_close($proc);

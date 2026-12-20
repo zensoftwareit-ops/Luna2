@@ -9,6 +9,7 @@ if (PHP_SAPI !== 'cli' || $argc !== 3 || !preg_match('/\A[a-f0-9]{24}\z/', $argv
     exit(2);
 }
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+$app = dirname(__DIR__, 2);
 date_default_timezone_set('UTC');
 [$script, $temp, $nonce] = $argv;
 $port = 33329;
@@ -58,12 +59,12 @@ try {
         && (int) $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()")->fetchColumn() === 0,
         'migrator skips all writes while a second session owns its schema lock');
     [$otherCode, $otherOutput] = $runMigration('luna_b1_independent');
-    $assert($otherCode === 0 && substr_count($otherOutput, 'Applicata:') === 39, 'a different schema can migrate while the first is locked');
+    $assert($otherCode === 0 && substr_count($otherOutput, 'Applicata:') === count(glob($app . '/database/migrations/*.sql')), 'a different schema can migrate while the first is locked');
 } finally {
     MigrationLock::release($db, $lock);
 }
 [$code, $output] = $runMigration('luna_b1_candidate');
-$assert($code === 0 && substr_count($output, 'Applicata:') === 39, 'same schema migrates after release');
+$assert($code === 0 && substr_count($output, 'Applicata:') === count(glob($app . '/database/migrations/*.sql')), 'same schema migrates after release');
 $before = $db->query('SELECT installation_uuid FROM instance_identity')->fetchColumn();
 [$code, $output] = $runMigration('luna_b1_candidate');
 $assert($code === 0 && !str_contains($output, 'Applicata:') && $before === $db->query('SELECT installation_uuid FROM instance_identity')->fetchColumn(),
@@ -87,6 +88,17 @@ $assert($code === 0 && substr_count($output, 'Applicata:') === 1 && str_contains
     && $upgradeId === $upgrade->query('SELECT installation_uuid FROM instance_identity')->fetchColumn()
     && $upgrade->query("SELECT name FROM chart_of_accounts WHERE organization_id=$upgradeOrg AND code='B1-WITNESS'")->fetchColumn() === 'Conto esistente',
     'upgrade from the 038 boundary preserves existing account and instance identity');
+
+// Recreate B2's boundary: only the user-owned acknowledgement table is new.
+$upgrade->exec('DROP TABLE release_acknowledgements');
+$upgrade->exec("DELETE FROM migration_steps WHERE migration='040_release_acknowledgements.sql'");
+$upgrade->exec("DELETE FROM migrations WHERE migration='040_release_acknowledgements.sql'");
+[$code, $output] = $runMigration('luna_b1_independent');
+$assert($code === 0 && substr_count($output, 'Applicata:') === 1 && str_contains($output, 'Applicata: 040_release_acknowledgements.sql')
+    && $upgradeId === $upgrade->query('SELECT installation_uuid FROM instance_identity')->fetchColumn()
+    && $upgrade->query("SELECT name FROM chart_of_accounts WHERE organization_id=$upgradeOrg AND code='B1-WITNESS'")->fetchColumn() === 'Conto esistente'
+    && (int) $upgrade->query('SELECT COUNT(*) FROM release_acknowledgements')->fetchColumn() === 0,
+    'B3 additive upgrade from B2 preserves identity and business data without backfilling acknowledgements');
 
 // Application regression: stage the real normalized CSV importer on synthetic data.
 $db->exec("INSERT INTO organizations (business_name) VALUES ('B1 Lab'), ('B1 Other')");

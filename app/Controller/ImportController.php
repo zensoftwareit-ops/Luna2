@@ -43,6 +43,9 @@ final class ImportController extends BaseController
             $this->audit('RECEIVE','import_batches',$id,['source'=>'EINVOICE','files'=>count($files)]);
             $this->redirect('/imports/'.$id,'Fatture ricevute dall’endpoint. Verifica l’anteprima e conferma l’importazione.');
         } catch (Throwable $exception) {
+            if ($exception instanceof \InvalidArgumentException && $exception->getMessage() === 'L’endpoint non ha restituito nuove fatture XML.') {
+                $this->redirect('/imports', 'Nessuna nuova fattura da ricevere. I lotti già acquisiti restano disponibili qui sotto.', 'info');
+            }
             $this->redirect('/imports', 'Ricezione non completata: ' . $exception->getMessage(), 'error');
         }
     }

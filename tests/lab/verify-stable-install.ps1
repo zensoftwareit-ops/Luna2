@@ -20,6 +20,7 @@ foreach ($file in 'vendor/autoload.php','composer.lock','.env.example','docs/PLE
     if (!(Test-Path -LiteralPath (Join-Path $install $file))) { throw "Missing $file" }
 }
 if (Test-Path -LiteralPath (Join-Path $install '.env')) { throw 'The archive includes a private configuration.' }
+$expectedMigrations = @(Get-ChildItem -LiteralPath (Join-Path $install 'database/migrations') -Filter '*.sql').Count
 & (Join-Path $MariaDbBin 'mariadb-install-db.exe') "--datadir=$data" --port=33328
 if ($LASTEXITCODE) { throw 'MariaDB bootstrap failed.' }
 $server = Start-Process -FilePath (Join-Path $MariaDbBin 'mariadbd.exe') -ArgumentList @('--no-defaults',"--datadir=""$data""",'--port=33328','--bind-address=127.0.0.1') -WindowStyle Hidden -PassThru
@@ -56,12 +57,12 @@ try {
             throw "Migration failed: $filtered"
         }
         $applied = @($result | Where-Object { $_ -match '^Applicata:' }).Count
-        if (($pass -eq 1 -and $applied -ne 39) -or ($pass -eq 2 -and $applied -ne 0)) { throw "Unexpected migration count: $applied" }
+        if (($pass -eq 1 -and $applied -ne $expectedMigrations) -or ($pass -eq 2 -and $applied -ne 0)) { throw "Unexpected migration count: $applied" }
         "PASS migrate #$pass : $applied new migrations"
     }
     $shape = & $mysql @dbArgs -N luna_stable_fresh -e "SELECT CONCAT((SELECT COUNT(*) FROM migrations),':',(SELECT COUNT(*) FROM instance_identity),':',(SELECT COUNT(*) FROM users WHERE role='SUPERUSER'));"
-    if ($LASTEXITCODE -or $shape -ne '39:1:1') { throw 'Schema or bootstrap mismatch.' }
-    'PASS 39 migration records, 1 instance identity and 1 superuser'
+    if ($LASTEXITCODE -or $shape -ne "${expectedMigrations}:1:1") { throw 'Schema or bootstrap mismatch.' }
+    "PASS $expectedMigrations migration records, 1 instance identity and 1 superuser"
     $httpArgs = @('-n','-d',"extension_dir=""$ext""",'-d','extension=mbstring','-d','extension=pdo_mysql','-S','127.0.0.1:38028','-t','public','public/index.php')
     $http = Start-Process -FilePath $phpPath -ArgumentList $httpArgs -WorkingDirectory $install -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $tmp 'http-lab.err')
     Wait-LocalProcess $http 38028

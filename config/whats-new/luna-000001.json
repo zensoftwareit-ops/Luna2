@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "release_id": "luna-000001",
+  "display_version": "6.9.0",
+  "release_order": 1,
+  "published_on": "2026-12-20",
+  "entries": [
+    {"entry_id":"archivio","category":"feature","title":"Le novità hanno un posto fisso","summary":"Apri Aiuto → Novità di Luna per ritrovare cosa è cambiato. Puoi leggere gli aggiornamenti subito o rimandare alla prossima sessione.","links":[{"kind":"feature","target":"whats-new","label":"Apri l’archivio"}]},
+    {"entry_id":"menu","category":"improvement","title":"Trova le funzioni dal menu","summary":"Scrivi il nome di una funzione nel menu laterale. Su schermi piccoli, apri il menu dal pulsante in alto a sinistra.","links":[{"kind":"guide","target":"navigation","label":"Guida alla navigazione"}]},
+    {"entry_id":"documenti","category":"improvement","title":"Filtri ed esportazioni più chiari","summary":"Nell’elenco documenti il comando Esporta risultati usa i filtri già applicati, non soltanto la pagina visibile.","audience":{"module":"sales","permission":"sales.read"},"links":[{"kind":"feature","target":"sales-invoices","label":"Vai alle fatture attive"},{"kind":"documentation","target":"lists-documentation","label":"Come filtrare ed esportare"}]},
+    {"entry_id":"importazioni","category":"important","title":"Controlla l’anteprima prima di importare","summary":"In Importazioni, scegli il tipo di file, caricalo e controlla il lotto. Il caricamento da file prepara l’anteprima: la conferma è un passaggio separato.","audience":{"module":"imports","permission":"imports.read"},"links":[{"kind":"guide","target":"imports","label":"Guida alle importazioni"}]},
+    {"entry_id":"paginazione","category":"fix","title":"Cambio di pagina e righe anche senza JavaScript","summary":"Negli elenchi aggiornati puoi inviare il numero di righe dal pulsante accanto al selettore, mantenendo i filtri applicati."}
+  ]
+}

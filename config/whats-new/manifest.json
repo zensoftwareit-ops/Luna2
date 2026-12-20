@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "app_version": "6.9.0-php",
+  "first_announcement_order": 1,
+  "current_release": "luna-000001",
+  "releases": ["luna-000001"]
+}

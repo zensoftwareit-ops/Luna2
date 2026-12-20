@@ -1,0 +1,97 @@
+[hidden] { display: none !important; }
+.luna-nav-find { display: grid; gap: 5px; padding: 2px 6px 12px; }
+.luna-nav-find label { color: #d3e2f4; font-size: .75rem; font-weight: 650; }
+.luna-nav-find input { width: 100%; min-width: 0; min-height: 38px; border-color: #48607f; background: #192b44; color: white; }
+.luna-nav-find input::placeholder { color: #b9c9de; }
+.luna-nav-find small { color: #c5d5e8; }
+.luna-nav-find small:empty { display: none; }
+.sidebar [aria-current] { box-shadow: inset 3px 0 #72a8ff; }
+.sidebar :focus-visible { outline: 2px solid #b6d6ff; outline-offset: -2px; }
+.app-shell :where(a,button,summary,input,select,textarea,[tabindex]):focus-visible,
+.luna-release-dialog :focus-visible,.luna-confirm-dialog :focus-visible {
+    outline: 2px solid #235edf; outline-offset: 3px;
+}
+.sidebar :where(a,button,summary,input):focus-visible { outline-color: #b6d6ff; outline-offset: -2px; }
+.app-shell input:focus-visible { box-shadow: 0 0 0 2px #235edf; }
+.topbar-actions .help-popover summary { display: flex; align-items: center; justify-content: center; width: auto; min-width: 40px; padding: 0 10px; gap: 6px; }
+.luna-help-label { font-weight: 650; font-size: .78rem; }
+.luna-note { color: #435670; font-size: .82rem; margin: 0; line-height: 1.55; }
+.luna-export summary { cursor: pointer; list-style: none; }
+.luna-export summary::-webkit-details-marker { display: none; }
+.luna-export nav { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
+.luna-filter-summary { color: #334864; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 15px; border-top: 1px solid var(--line-soft); }
+.luna-filter-summary span { font-size: .8rem; }
+.luna-table-scroll { margin: 0 0 8px; }
+.luna-table-title { padding: 0 0 12px; }
+.luna-table-title h2 { margin: 0 0 4px; }
+.luna-pagination-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.luna-pagination-form label { display: flex; align-items: center; gap: 6px; }
+.luna-bulk-bar { padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: #f0f5ff; }
+.luna-bulk-bar p { margin: 0 0 7px; }
+.luna-bulk-bar form { flex-wrap: wrap; }
+.luna-resource-filters { padding: 10px 14px; margin-bottom: 12px; }
+.luna-resource-filters summary { color: #284365; cursor: pointer; font-weight: 700; }
+.luna-resource-filters summary .icon { width: 14px; margin-right: 4px; }
+.luna-form-status { display: block; padding-block: 4px; font-size: .82rem; color: #234b80; }
+.luna-form-status:empty { margin: 0; padding: 0; }
+.luna-workflow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.luna-workflow > *, .luna-workflow .card { min-width: 0; }
+.luna-import-methods { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+.luna-import-methods .card { margin: 0; padding: 18px 20px; }
+.luna-import-methods .form-grid { grid-template-columns: 1fr; padding: 8px 0 0; }
+.luna-import-methods form .field input[type=file] { min-width: 0; width: 100%; height: auto; padding: 8px; white-space: normal; }
+.luna-import-methods h2 { margin: 8px 0 5px; }
+.luna-import-methods form { margin-top: 12px; }
+.luna-import-help { margin-top: 12px; color: #284365; }
+.luna-import-help summary { cursor: pointer; }
+.luna-step { display: inline-flex; align-items: center; color: #234b80; background: #eaf1ff; border-radius: 999px; padding: 3px 10px; font-size: .76rem; font-weight: 700; }
+.luna-table-region:focus-visible { outline-offset: -3px !important; }
+.luna-table-region caption { text-align: left; font-weight: 700; padding: 12px 15px; color: var(--ink); }
+.luna-release-filters { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; padding: 14px 18px; }
+.luna-release-filters .field { flex: 1 1 180px; }
+.luna-release, .luna-guide section, .luna-archive-empty { margin-block: 12px; padding: 16px 20px; scroll-margin-top: 95px; }
+.luna-guide p, .luna-guide li { font-size: .9rem; line-height: 1.6; }
+.luna-release h2, .luna-dialog-head h2 { margin: 3px 0 0; }
+.luna-release-entries { display: grid; gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+.luna-release-entries li { min-width: 0; border: 1px solid #dce5f2; border-radius: 12px; background: #f8faff; padding: 13px 15px; overflow-wrap: anywhere; }
+.luna-release-entries h3 { margin: 7px 0 3px; font-size: 1rem; }
+.luna-release-entries p { margin: 0 0 4px; color: #334864; font-size: .88rem; line-height: 1.5; }
+.luna-release-entries a { display: inline-block; margin: 5px 12px 0 0; text-decoration: underline; }
+.luna-release-category { font-size: .75rem; display: inline-block; padding: 3px 8px; border-radius: 7px; color: #14386e; background: #deebff; font-weight: 700; }
+.luna-release-category[data-category="important"] { color: #653607; background: #fceacb; }
+.luna-release-category[data-category="fix"] { color: #164235; background: #dcefe5; }
+.luna-release-dialog,.luna-confirm-dialog { width: min(660px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: #fff; color: var(--ink); box-shadow: 0 20px 70px #0f172a55; overflow: auto; }
+.luna-release-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.luna-release-dialog .luna-dialog-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.luna-confirm-dialog { width: min(500px, calc(100vw - 24px)); }
+.luna-dialog-head,.luna-dialog-footer { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 9px; padding: 14px 20px; background: white; }
+.luna-dialog-head { border-bottom: 1px solid var(--line); }
+.luna-dialog-footer { justify-content: flex-end; border-top: 1px solid var(--line); }
+.luna-dialog-footer>a { margin-right: auto; text-decoration: underline; }
+.luna-dialog-body { padding: 16px 20px; }
+.luna-dialog-body>p { font-size: .92rem; color: #32465e; margin: 0; overflow-wrap: anywhere; }
+.luna-dialog-body>.luna-release-error { color: #982631; margin-top: 10px; font-weight: 650; }
+.luna-release-dialog::backdrop,.luna-confirm-dialog::backdrop { background: #0b1220ad; }
+@media (max-width: 1260px) {
+    .document-filter-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .document-filter-grid .filter-submit-actions { grid-column: auto; }
+}
+@media (max-width: 850px) {
+    .luna-import-methods { grid-template-columns: minmax(0, 1fr); }
+    .sidebar { visibility: hidden; width: min(300px, calc(100vw - 36px)); }
+    .sidebar.open { visibility: visible; }
+    .menu-open { overflow: hidden; }
+    .topbar-actions .help-popover { display: block; }
+    .topbar-actions .help-popover .popover-panel { width: min(310px, calc(100vw - 24px)); }
+    .document-filter-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .luna-table-region { scrollbar-width: auto; }
+}
+@media (max-width: 560px) {
+    .luna-help-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .luna-dialog-head,.luna-dialog-footer,.luna-dialog-body { padding: 12px 14px; }
+    .luna-dialog-footer>a { flex: 0 0 100%; }
+    .luna-dialog-footer button { flex: 1 1 auto; }
+    .luna-filter-summary { align-items: start; }
+    .document-filter-grid { grid-template-columns: minmax(0,1fr); }
+    .document-form input,.document-form select,.document-form textarea { font-size: 16px; }
+}

@@ -1,7 +1,13 @@
 <?php use Luna\Core\Csrf; use Luna\Core\View; ?>
+<?php $formTitle = (preg_match('/^(fattura|nota)\b/i', $definition['singular']) ? 'Nuova ' : 'Nuovo ') . mb_strtolower($definition['singular']); ?>
 <form method="post" action="/documents/<?= View::e($type) ?>/save" class="document-form" data-document-form>
 <input type="hidden" name="_token" value="<?= View::e(Csrf::token()) ?>">
+<section class="page-intro compact">
+    <div><span class="eyebrow">Documenti · Creazione</span><h1><?= View::e($formTitle) ?></h1><p>Compila i dati e aggiungi le righe. I campi contrassegnati con * sono obbligatori.</p></div>
+    <a class="button ghost" href="/documents/<?= View::e($type) ?>">Torna all’elenco</a>
+</section>
 <section class="card form-card">
+<header class="card-header"><div><h2>Dati del documento</h2><p class="luna-note">Controparte, date, modalità di pagamento e impostazioni fiscali.</p></div></header>
 <div class="form-grid">
 <?php $isCustomer = $definition['counterparty'] === 'customer'; ?>
 <div class="field">

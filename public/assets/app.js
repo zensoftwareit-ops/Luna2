@@ -1,21 +1,6 @@
 (() => {
   'use strict';
 
-  const sidebar = document.querySelector('#sidebar');
-  const setMenu = (open) => {
-    sidebar?.classList.toggle('open', open);
-    document.body.classList.toggle('menu-open', open);
-  };
-  document.querySelector('[data-menu-toggle]')?.addEventListener('click', () => setMenu(true));
-  document.querySelectorAll('[data-menu-close]').forEach((button) => button.addEventListener('click', () => setMenu(false)));
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setMenu(false); });
-
-  document.querySelectorAll('form[data-confirm]').forEach((form) => {
-    form.addEventListener('submit', (event) => {
-      if (!window.confirm(form.dataset.confirm || 'Confermare?')) event.preventDefault();
-    });
-  });
-
   document.querySelectorAll('[data-copy-target]').forEach((button) => {
     button.addEventListener('click', async () => {
       const input = document.getElementById(button.dataset.copyTarget || '');
@@ -55,18 +40,16 @@
     }
   });
 
-  document.querySelector('[data-filter-toggle]')?.addEventListener('click', () => {
-    document.querySelector('[data-filter-panel]')?.classList.toggle('open');
-  });
-
   const rowSelectors = [...document.querySelectorAll('[data-row-select]')];
   const selectAll = document.querySelector('[data-select-all]');
   const selectionCount = document.querySelector('[data-selection-count]');
   const bulkSubmit = document.querySelector('[data-bulk-submit]');
+  const clearSelection = document.querySelector('[data-selection-clear]');
   const refreshSelection = () => {
     const selected = rowSelectors.filter((input) => input.checked).length;
     if (selectionCount) selectionCount.textContent = `${selected} selezionat${selected === 1 ? 'o' : 'i'}`;
-    if (bulkSubmit) bulkSubmit.disabled = selected === 0;
+    if (bulkSubmit) bulkSubmit.disabled = selected === 0 || !bulkSubmit.form.elements.operation.value;
+    if (clearSelection) clearSelection.hidden = selected === 0;
     if (selectAll) {
       selectAll.checked = selected > 0 && selected === rowSelectors.length;
       selectAll.indeterminate = selected > 0 && selected < rowSelectors.length;
@@ -77,6 +60,12 @@
     refreshSelection();
   });
   rowSelectors.forEach((input) => input.addEventListener('change', refreshSelection));
+  bulkSubmit?.form.elements.operation.addEventListener('change', refreshSelection);
+  clearSelection?.addEventListener('click', () => {
+    rowSelectors.forEach((input) => { input.checked = false; });
+    refreshSelection();
+    selectAll?.focus();
+  });
   refreshSelection();
 
   document.querySelectorAll('.topbar-popover').forEach((popover) => {
@@ -105,10 +94,27 @@
   document.querySelectorAll('form').forEach((form) => {
     form.addEventListener('submit', (event) => {
       if (event.defaultPrevented) return;
-      const button = form.querySelector('button[type="submit"]:focus');
-      if (!button || button.dataset.noBusy !== undefined) return;
+      const button = event.submitter;
+      if (!button || button.dataset.noBusy !== undefined || form.method !== 'post') return;
+      if (form.dataset.lunaSubmitting === 'true') { event.preventDefault(); return; }
+      if (form.dataset.busyLabel) {
+        form.dataset.lunaSubmitting = 'true';
+        const status = form.querySelector('[data-form-status]');
+        if (status) status.textContent = form.dataset.busyLabel;
+      }
       button.classList.add('is-busy');
       button.setAttribute('aria-busy', 'true');
+    });
+  });
+  window.addEventListener('pageshow', () => {
+    document.querySelectorAll('form[data-luna-submitting]').forEach((form) => {
+      delete form.dataset.lunaSubmitting;
+      const status = form.querySelector('[data-form-status]');
+      if (status) status.textContent = '';
+    });
+    document.querySelectorAll('button.is-busy').forEach((button) => {
+      button.classList.remove('is-busy');
+      button.removeAttribute('aria-busy');
     });
   });
 

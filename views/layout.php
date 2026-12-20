@@ -26,6 +26,12 @@ foreach (preg_split('/\s+/', trim((string) (Auth::user()['name'] ?? 'Utente'))) 
     $initials .= mb_substr($part, 0, 1);
 }
 $initials = mb_strtoupper(mb_substr($initials, 0, 2));
+$guideGate = new \Luna\Core\PermissionGate($config['permissions'] ?? []);
+$can = static fn (string $permission): bool => $guideGate->allows((string) (Auth::user()['role'] ?? ''), $permission);
+$showHelp = Auth::check() && $can('workspace.read');
+$showReleasePrompt = $showHelp && ($status ?? 200) === 200 && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
+    && (in_array($currentPath, ['/dashboard', '/settings/company', '/imports', '/professional'], true)
+        || preg_match('#^/(documents|r)/[a-z-]+$#D', $currentPath));
 ?>
 <!doctype html>
 <html lang="it">
@@ -36,12 +42,14 @@ $initials = mb_strtoupper(mb_substr($initials, 0, 2));
     <meta name="theme-color" content="#0b1220">
     <title><?= View::e($title) ?> · Luna2</title>
     <link rel="stylesheet" href="/assets/app.css?v=6.8.1">
-    <script src="/assets/app.js?v=6.5.3" defer></script>
+    <script src="/assets/app.js?v=6.9.0" defer></script>
+    <link rel="stylesheet" href="/assets/workspace-b3.css?v=1">
+    <script src="/assets/workspace-b3.js?v=1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main-page">Vai al contenuto</a>
 <div class="app-shell">
-    <aside class="sidebar" id="sidebar">
+    <aside class="sidebar" id="sidebar" aria-label="Navigazione di Luna">
         <div class="sidebar-head">
             <a class="brand" href="<?= $isSuperuser ? '/settings/company' : '/dashboard' ?>" aria-label="Luna2">
                 <span class="brand-copy">
@@ -52,7 +60,12 @@ $initials = mb_strtoupper(mb_substr($initials, 0, 2));
             <button class="sidebar-close" type="button" data-menu-close aria-label="Chiudi menu">×</button>
         </div>
 
-        <nav class="main-nav" aria-label="Menu principale">
+        <div class="luna-nav-find" hidden data-menu-find>
+            <label for="luna-menu-search">Trova nel menu</label>
+            <input id="luna-menu-search" type="search" placeholder="Es. prima nota…" autocomplete="off" aria-controls="luna-main-nav">
+            <small role="status" data-menu-results></small>
+        </div>
+        <nav class="main-nav" id="luna-main-nav" aria-label="Menu principale">
             <?php if ($isSuperuser): ?>
                 <span class="nav-section-label">Piattaforma</span>
                 <a class="nav-link<?= $active('/settings/company') ?>" href="/settings/company"><?= View::icon('briefcase') ?><span>Aziende e utenti</span></a>
@@ -172,7 +185,7 @@ $initials = mb_strtoupper(mb_substr($initials, 0, 2));
 
     <main class="main-content">
         <header class="topbar">
-            <button class="menu-toggle" type="button" data-menu-toggle aria-label="Apri menu"><?= View::icon('menu') ?></button>
+            <button class="menu-toggle" type="button" data-menu-toggle aria-label="Apri menu" aria-controls="sidebar" aria-expanded="false"><?= View::icon('menu') ?></button>
             <div class="topbar-title"><span><?= $isSuperuser ? 'Piattaforma' : 'Workspace' ?><?= Auth::organizationName() !== '' ? ' · ' . View::e(Auth::organizationName()) : '' ?></span><strong><?= View::e($title) ?></strong></div>
             <div class="topbar-actions">
                 <?php if (!$isSuperuser): ?>
@@ -189,17 +202,21 @@ $initials = mb_strtoupper(mb_substr($initials, 0, 2));
                             </div>
                         </div>
                     </details>
-                    <details class="topbar-popover help-popover">
-                        <summary class="icon-button" aria-label="Guida contestuale"><?= View::icon('help') ?></summary>
-                        <div class="popover-panel compact-panel">
-                            <div class="popover-head"><div><span class="section-kicker">Assistenza</span><strong>Guida rapida</strong></div></div>
-                            <a class="help-link" href="/workspace/onboarding"><?= View::icon('check') ?><span><strong>Configurazione guidata</strong><small>Verifica le impostazioni aziendali</small></span></a>
-                            <a class="help-link" href="/professional#quality"><?= View::icon('alert') ?><span><strong>Qualità dati</strong><small>Verifica anomalie e quadrature</small></span></a>
-                            <a class="help-link" href="/imports"><?= View::icon('upload') ?><span><strong>Migrazione Koinos</strong><small>Carica, valida e riconcilia</small></span></a>
-                        </div>
-                    </details>
                 <?php else: ?>
                     <span class="environment-pill"><i></i> Piattaforma operativa</span>
+                <?php endif; ?>
+                <?php if ($showHelp): ?>
+                    <details class="topbar-popover help-popover">
+                        <summary class="icon-button" aria-label="Aiuto"><?= View::icon('help') ?><span class="luna-help-label">Aiuto</span></summary>
+                        <div class="popover-panel compact-panel">
+                            <div class="popover-head"><div><span class="section-kicker">Assistenza</span><strong>Aiuto in Luna2</strong></div></div>
+                            <a class="help-link" href="/help/whats-new"><?= View::icon('bell') ?><span><strong>Novità di Luna</strong><small>Archivio degli aggiornamenti</small></span></a>
+                            <a class="help-link" href="/help/guide"><?= View::icon('help') ?><span><strong>Guida rapida</strong><small>Percorsi e operazioni comuni</small></span></a>
+                            <?php if (!$isSuperuser): ?><a class="help-link" href="/workspace/onboarding"><?= View::icon('check') ?><span><strong>Configurazione guidata</strong><small>Verifica le impostazioni aziendali</small></span></a><?php endif; ?>
+                            <?php if ($enabled('professional') && $can('professional.read')): ?><a class="help-link" href="/professional#quality"><?= View::icon('alert') ?><span><strong>Qualità dati</strong><small>Verifica anomalie e quadrature</small></span></a><?php endif; ?>
+                            <?php if ($enabled('imports') && $can('imports.read')): ?><a class="help-link" href="/imports"><?= View::icon('upload') ?><span><strong>Migrazione Koinos</strong><small>Carica, valida e riconcilia</small></span></a><?php endif; ?>
+                        </div>
+                    </details>
                 <?php endif; ?>
                 <?php if (!$isSuperuser && $enabled('sales')): ?>
                     <a class="quick-create" href="/documents/quotes/create"><?= View::icon('plus') ?><span>Nuovo</span></a>
@@ -210,7 +227,7 @@ $initials = mb_strtoupper(mb_substr($initials, 0, 2));
         </header>
         <div class="page" id="main-page" tabindex="-1">
             <?php if ($flash): ?>
-                <div class="alert alert-<?= View::e($flash['type'] ?? 'success') ?>" role="status">
+                <div class="alert alert-<?= View::e($flash['type'] ?? 'success') ?>" role="<?= ($flash['type'] ?? '') === 'error' ? 'alert' : 'status' ?>">
                     <?= View::icon(($flash['type'] ?? 'success') === 'error' ? 'alert' : 'check') ?>
                     <span><?= View::e($flash['message'] ?? '') ?></span>
                 </div>
@@ -219,5 +236,23 @@ $initials = mb_strtoupper(mb_substr($initials, 0, 2));
         </div>
     </main>
 </div>
+<dialog class="luna-confirm-dialog" data-action-confirm aria-labelledby="luna-confirm-heading" aria-describedby="luna-confirm-message">
+    <form method="dialog">
+        <header class="luna-dialog-head"><h2 id="luna-confirm-heading">Conferma operazione</h2></header>
+        <div class="luna-dialog-body"><p id="luna-confirm-message" data-confirm-message></p></div>
+        <footer class="luna-dialog-footer"><button type="submit" class="button ghost" value="cancel">Annulla</button><button type="submit" class="button primary" value="confirm">Conferma</button></footer>
+    </form>
+</dialog>
+<?php if ($showReleasePrompt): ?>
+    <dialog class="luna-release-dialog" data-release-dialog aria-labelledby="luna-release-heading">
+        <header class="luna-dialog-head"><div><span class="eyebrow">Aggiornamento Luna2</span><h2 tabindex="-1" id="luna-release-heading">Novità di Luna</h2></div><button class="button ghost" type="button" data-release-later aria-label="Chiudi e leggi più tardi">×</button></header>
+        <div class="luna-dialog-body">
+            <label class="field"><span>Versioni da leggere</span><select data-release-select></select></label>
+            <div data-release-content></div>
+            <p class="luna-release-error" role="alert" data-release-error hidden></p>
+        </div>
+        <footer class="luna-dialog-footer"><a href="/help/whats-new">Archivio delle novità</a><button type="button" class="button ghost" data-release-later>Più tardi</button><button type="button" class="button primary" data-release-ack>Ho letto questa versione</button></footer>
+    </dialog>
+<?php endif; ?>
 </body>
 </html>

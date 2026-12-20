@@ -1,9 +1,10 @@
 <?php use Luna\Core\Csrf; use Luna\Core\View; ?>
+<section class="page-intro compact"><div><span class="eyebrow">Importazioni · Lotto #<?= (int) $batch['id'] ?></span><h1>Controlla il lotto</h1><p><?= View::e($batch['original_filename']) ?> · <?= View::e(View::label($batch['status'])) ?></p></div></section>
 <div class="page-actions">
     <a class="button" href="/imports">← Importazioni</a>
     <div>
         <?php if (in_array($batch['status'], ['READY','ERROR'], true)): ?>
-            <form method="post" action="/imports/<?= (int) $batch['id'] ?>/commit" class="inline-form import-commit-form" data-confirm="Confermare l’importazione nel database operativo?">
+            <form method="post" action="/imports/<?= (int) $batch['id'] ?>/commit" class="inline-form import-commit-form" data-busy-label="Importazione in corso. Attendi il risultato." data-confirm="Confermare l’importazione di questo lotto nel database operativo? Controlla prima le segnalazioni e la data di registrazione, se richiesta.">
                 <input type="hidden" name="_token" value="<?= View::e(Csrf::token()) ?>">
                 <?php if ($batch['import_type'] === 'fatturapa'): ?>
                     <label class="import-registration-field">
@@ -13,6 +14,7 @@
                     </label>
                 <?php endif; ?>
                 <button class="button primary">Conferma importazione</button>
+                <span class="luna-form-status" role="status" data-form-status></span>
             </form>
         <?php elseif (in_array($batch['status'], ['COMPLETED','COMPLETED_WITH_ERRORS'], true)): ?>
             <?php if ($batch['import_type'] === 'fatturapa'): ?>
@@ -53,7 +55,7 @@
     'payment_schedule_total' => 'Totale scadenze XML', 'payment_schedule_expected' => 'Netto da pagare/incassare',
     'payment_schedule_recalculated' => 'Ricalcolo scadenze necessario', 'payment_schedules' => 'Rate XML',
 ]; ?>
-<section class="card table-wrap"><table>
+<section class="card table-wrap luna-table-region" tabindex="0" role="region" aria-label="Anteprima delle righe"><table>
     <thead><tr><th>Riga</th><th>Dati da importare</th><th>Stato</th><th>Segnalazioni</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $row): ?>

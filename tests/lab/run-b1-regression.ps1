@@ -1,10 +1,10 @@
-param([Parameter(Mandatory)][string]$MariaDbBin, [string]$Php = 'php')
+param([Parameter(Mandatory)][string]$MariaDbBin, [string]$Php = 'php', [string]$BaselineArchive, [string]$ScreenshotDirectory)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Use PowerShell 7 on the Windows lab host.' }
 $bin = (Resolve-Path -LiteralPath $MariaDbBin).Path
 $phpPath = (Get-Command $Php -CommandType Application).Source
 $ext = Join-Path (Split-Path $phpPath) ext
-if (Get-NetTCPConnection -LocalPort 33329,38029,38030 -State Listen -ErrorAction SilentlyContinue) { throw 'A lab port is already in use.' }
+if (Get-NetTCPConnection -LocalPort 33329,38029,38030,38032 -State Listen -ErrorAction SilentlyContinue) { throw 'A lab port is already in use.' }
 $nonce = [guid]::NewGuid().ToString('N').Substring(0,24)
 $temp = Join-Path ([IO.Path]::GetTempPath()) "luna-b1-$nonce"
 New-Item -ItemType Directory -Path $temp | Out-Null
@@ -32,6 +32,14 @@ try {
         Copy-Item -LiteralPath (Join-Path $app $directory) -Destination $clone -Recurse
     }
     New-Item -ItemType Directory -Path (Join-Path $clone 'storage/imports'),(Join-Path $clone 'storage/sessions') -Force | Out-Null
+    if ($BaselineArchive) {
+        $baseline = (Resolve-Path -LiteralPath $BaselineArchive).Path
+        $hash = (Get-FileHash -LiteralPath $baseline).Hash
+        if ($hash -ne '3EDBAE4A4507923BBC1E8C045047F4BF1B4B98117A1E8627FDA0737AAC282684') { throw 'Unexpected B2 baseline archive.' }
+        Expand-Archive -LiteralPath $baseline -DestinationPath (Join-Path $temp 'baseline-b2')
+        $env:LUNA_B3_BROWSER_RUNNER = Join-Path $PSScriptRoot 'b3-browser.cjs'
+        if ($ScreenshotDirectory) { $env:LUNA_B3_SCREENSHOTS = (New-Item -ItemType Directory -Force -Path $ScreenshotDirectory).FullName }
+    }
     & $phpPath -n -d "extension_dir=$ext" -d extension=pdo_mysql -d extension=mbstring (Join-Path $PSScriptRoot 'b1-acl.php') $temp $nonce
     if ($LASTEXITCODE -ne 0) { throw 'B1 ACL regression failed.' }
     & $phpPath -n -d "extension_dir=$ext" -d extension=pdo_mysql -d extension=mbstring (Join-Path $PSScriptRoot 'b2-regression.php') $temp $nonce

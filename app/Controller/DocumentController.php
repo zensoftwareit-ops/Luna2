@@ -37,7 +37,7 @@ final class DocumentController extends BaseController
         $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES', 'WAREHOUSE', 'VIEWER']);
         $definition = $this->type($type);
         [
-            $documents, $search, $from, $to, $counterpartyId, $status,
+            $documents, $search, $from, $to, $counterpartyId, $documentStatus,
             $sort, $direction, $perPage, $page, $pages, $total,
         ] = $this->documentList($definition, true);
         $showSdi = in_array($definition['code'], ['SALES_INVOICE', 'CREDIT_NOTE'], true);
@@ -48,7 +48,7 @@ final class DocumentController extends BaseController
         $statement->execute([Auth::organizationId()]);
         $counterparties = $statement->fetchAll();
         $this->view->render('documents/index', compact(
-            'type', 'definition', 'documents', 'search', 'from', 'to', 'counterpartyId', 'status', 'counterparties',
+            'type', 'definition', 'documents', 'search', 'from', 'to', 'counterpartyId', 'documentStatus', 'counterparties',
             'sort', 'direction', 'perPage', 'page', 'pages', 'total', 'showSdi', 'canManageSdi', 'sdiTransmissions'
         ) + ['title' => $definition['title']]);
     }
@@ -513,7 +513,8 @@ final class DocumentController extends BaseController
         $allowedSort = ['number', 'counterparty_name', 'subject', 'document_date', 'sdi_received_at', 'due_date', 'taxable_total', 'vat_total', 'total', 'balance_due', 'status'];
         $sort = in_array((string) ($_GET['sort'] ?? ''), $allowedSort, true) ? (string) $_GET['sort'] : 'document_date';
         $direction = strtoupper((string) ($_GET['direction'] ?? 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
-        $perPage = in_array((int) ($_GET['per_page'] ?? 50), [25, 50, 100, 250], true) ? (int) $_GET['per_page'] : 50;
+        $perPage = (int) ($_GET['per_page'] ?? 50);
+        $perPage = in_array($perPage, [25, 50, 100, 250], true) ? $perPage : 50;
         $page = max(1, (int) ($_GET['page'] ?? 1));
         $where = ' FROM documents WHERE organization_id = :organization AND document_type = :type
                    AND document_date BETWEEN :date_from AND :date_to';

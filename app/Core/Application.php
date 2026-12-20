@@ -18,6 +18,7 @@ use Luna\Controller\LogisticsController;
 use Luna\Controller\ProjectOpsController;
 use Luna\Controller\CommunicationsController;
 use Luna\Controller\HrController;
+use Luna\Controller\HelpController;
 use Luna\Controller\OperationsIntegrationController;
 use Luna\Controller\ReportsController;
 use Luna\Controller\PlatformController;
@@ -83,6 +84,13 @@ final class Application
         $router->add('POST', '/login', [AuthController::class, 'login'], false);
         $router->add('POST', '/logout', [AuthController::class, 'logout']);
         $router->add('GET', '/dashboard', [DashboardController::class, 'index']);
+        // Reading release notes and recording one's own acknowledgement are personal workspace operations.
+        $helpPolicy = ['operation' => 'READ', 'permission' => 'workspace.read'];
+        $router->add('GET', '/help/guide', [HelpController::class, 'guide'], policy: $helpPolicy);
+        $router->add('GET', '/help/whats-new', [HelpController::class, 'archive'], policy: $helpPolicy);
+        $router->add('GET', '/help/whats-new/pending', [HelpController::class, 'pending'], policy: $helpPolicy);
+        $router->add('POST', '/help/whats-new/acknowledge', [HelpController::class, 'acknowledge'], policy: $helpPolicy);
+        $router->add('POST', '/help/whats-new/defer', [HelpController::class, 'defer'], policy: $helpPolicy);
 
         $router->add('GET', '/r/{module}', [ResourceController::class, 'index']);
         $router->add('GET', '/r/{module}/create', [ResourceController::class, 'create']);
