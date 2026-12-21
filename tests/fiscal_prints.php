@@ -18,10 +18,15 @@ $db = new PDO('mysql:host=127.0.0.1;port=33317;charset=utf8mb4', 'root', '', [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     PDO::ATTR_EMULATE_PREPARES => false,
 ]);
+$lab = getenv('LUNA_FISCAL_LAB_STORAGE');
+if ($lab !== false && (!is_dir($lab) || realpath((string) $db->query('SELECT @@datadir')->fetchColumn()) !== realpath($lab . '/data'))) {
+    throw new RuntimeException('Unexpected MariaDB fiscal lab.');
+}
 $name = 'luna_fiscal_test_' . bin2hex(random_bytes(5));
 $db->exec('CREATE DATABASE `' . $name . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
 $db->exec('USE `' . $name . '`');
 $base = dirname(__DIR__);
+$evidenceBase = $lab !== false ? $lab . '/evidence' : $base . '/storage/private/fiscal-tests/' . $name;
 $checks = 0;
 $assert = static function (bool $pass, string $label) use (&$checks): void {
     if (!$pass) { throw new RuntimeException($label); }
@@ -126,6 +131,24 @@ $regenerationRejected = false;
 try { $lipeService->generateLipe(2031, 1); }
 catch (RuntimeException) { $regenerationRejected = true; }
 $assert($regenerationRejected && $lipeLoad($lipeId) === [$lipePayload, $lipeChecks], 'Prospetto definitivo invariato');
+$annual = $lipeService->generateAnnual(2031);
+$assert($lipeService->generateAnnual(2031) === $annual, 'B4 il prospetto annuale non bloccato si rigenera con lo stesso ID');
+$lipeService->changeStatus('vat_annual_summaries', $annual, 'LOCKED');
+$loadAnnual = static fn (): array => $db->query("SELECT * FROM vat_annual_summaries WHERE id=$annual")->fetch();
+$frozen = $loadAnnual();
+foreach (['DRAFT','REVIEWED'] as $attempt) {
+    $rejected = false;
+    try { $lipeService->changeStatus('vat_annual_summaries', $annual, $attempt); }
+    catch (InvalidArgumentException) { $rejected = true; }
+    $assert($rejected && $loadAnnual() === $frozen, 'B4 annuale bloccato non riaperto in ' . $attempt);
+}
+$rejected = false;
+try { $lipeService->generateAnnual(2031); } catch (RuntimeException) { $rejected = true; }
+$assert($rejected && $loadAnnual() === $frozen, 'B4 rigenerazione non sovrascrive annuale bloccato');
+$rejected = false;
+try { (new VatComplianceService($db,$lipeOther,$lipeUser))->changeStatus('vat_annual_summaries',$annual,'DRAFT'); }
+catch (InvalidArgumentException) { $rejected = true; }
+$assert($rejected && $loadAnnual() === $frozen, 'B4 annuale non modificabile da altra azienda');
 $org = $add('organizations', ['business_name' => 'Società test stampe fiscali S.r.l.', 'vat_number' => '01234567890',
     'tax_code' => '01234567890', 'address' => 'Via dei Controlli 15', 'postal_code' => '20100', 'city' => 'Milano', 'province' => 'MI']);
 $other = $add('organizations', ['business_name' => 'OTHER TENANT']);
@@ -220,7 +243,7 @@ $vatSettlementPdf = (new TabularExportService([
     'tax_code' => '01234567890', 'address' => 'Via del Collaudo 1', 'postal_code' => '20100',
     'city' => 'Milano', 'province' => 'MI',
 ]))->vatSettlementPdfContent($settlementSnapshot, $statement->fetchAll());
-$vatSettlementPdfPath = $base . '/storage/private/fiscal-tests/' . $name . '/liquidazione-iva-fiscale.pdf';
+$vatSettlementPdfPath = $evidenceBase . '/liquidazione-iva-fiscale.pdf';
 if (!is_dir(dirname($vatSettlementPdfPath))) { mkdir(dirname($vatSettlementPdfPath), 0750, true); }
 file_put_contents($vatSettlementPdfPath, $vatSettlementPdf);
 $assert(str_starts_with($vatSettlementPdf, '%PDF-') && strlen($vatSettlementPdf) > 2000,
@@ -261,7 +284,7 @@ $scheduleSupplier = $add('suppliers', ['organization_id' => $org, 'business_name
 $scheduleDocument = $add('documents', ['organization_id' => $org, 'document_type' => 'PURCHASE_INVOICE', 'number' => 'RATE-TEST-1',
     'fiscal_year' => 2026, 'document_date' => '2026-10-01', 'counterparty_type' => 'SUPPLIER', 'counterparty_id' => $scheduleSupplier,
     'counterparty_name' => 'Fornitore scadenze test', 'total' => 100, 'balance_due' => 100, 'status' => 'RECEIVED']);
-$importService = new ImportService($db, $org, $user, $base . '/storage/private/fiscal-tests/' . $name);
+$importService = new ImportService($db, $org, $user, $evidenceBase);
 $scheduleMethod = new ReflectionMethod($importService, 'replaceFatturaPaSchedules');
 $scheduleMethod->setAccessible(true);
 $scheduleMethod->invoke($importService, $scheduleDocument, [
@@ -434,7 +457,7 @@ $assert($partyIntegrity['is_balanced'] === true
 $partyPdf = (new TabularExportService(['business_name' => 'Societa test stampe fiscali S.r.l.',
     'vat_number' => '01234567890', 'tax_code' => '01234567890']))
     ->partyLedgerPdfContent($partyDetail, '2026-01-01', '2026-07-31', 'SUPPLIER');
-$partyLedgerPath = $base . '/storage/private/fiscal-tests/' . $name . '/scheda-contabile-fornitore.pdf';
+$partyLedgerPath = $evidenceBase . '/scheda-contabile-fornitore.pdf';
 if (!is_dir(dirname($partyLedgerPath))) { mkdir(dirname($partyLedgerPath), 0750, true); }
 file_put_contents($partyLedgerPath, $partyPdf);
 $assert(str_starts_with($partyPdf, '%PDF-') && strlen($partyPdf) > 2000, 'Supplier accounting sheet PDF generated');
@@ -546,9 +569,10 @@ $db->exec('DELETE FROM fixed_assets WHERE id = ' . (int) $savedAsset);
 $assetService->saveRegisterYear(['fixed_asset_id' => $asset, 'year' => 2026, 'original_cost' => '10000', 'revaluations' => '0',
     'writedowns' => '0', 'civil_opening_fund' => '2000', 'tax_opening_fund' => '2000', 'civil_rate' => '20', 'tax_rate' => '20',
     'civil_quota' => '2000', 'tax_quota' => '2000', 'evidence_reference' => 'PROSPETTO-2026-VERIFICATO']);
-$out = $base . '/storage/private/fiscal-tests/' . $name;
+$out = $evidenceBase;
 if (!is_dir($out)) { mkdir($out, 0750, true); }
 $prints = new OfficialPrintService($db, $org, $user, $out);
+require __DIR__ . '/lab/b4-fiscal-cases.php';
 $ids = [];
 foreach (array_keys(OfficialPrintService::types()) as $type) {
     $id = $prints->generate($type, '2026-01-01', '2026-12-31', 'Test automatico MariaDB');

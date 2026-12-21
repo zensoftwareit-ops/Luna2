@@ -7,6 +7,7 @@ namespace Luna\Service;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PDO;
+use PDOException;
 use RuntimeException;
 use Throwable;
 
@@ -106,7 +107,7 @@ final class BankingService
     public function reconcile(int $transactionId, int $paymentId, float $amount): void
     {
         $amount = round(abs($amount), 2);
-        if ($amount <= .005) {
+        if (!is_finite($amount) || $amount <= .005) {
             throw new InvalidArgumentException('Importo di riconciliazione non valido.');
         }
         $ownsTransaction = !$this->db->inTransaction();
@@ -131,10 +132,8 @@ final class BankingService
                 throw new InvalidArgumentException('Il movimento e il pagamento appartengono a conti bancari diversi.');
             }
             $transactionResidual = abs((float) $transaction['amount']) - (float) $transaction['reconciled_amount'];
-            $paymentAmount = abs((float) ($payment['bank_amount'] ?: $payment['amount']));
-            $already = $this->db->prepare('SELECT COALESCE(SUM(matched_amount),0) FROM reconciliation_links WHERE organization_id = ? AND payment_id = ?');
-            $already->execute([$this->organizationId, $paymentId]);
-            $paymentResidual = $paymentAmount - (float) $already->fetchColumn();
+            $paymentAmount = $this->paymentMagnitude($payment);
+            $paymentResidual = $paymentAmount - $this->matchedAmount('payment_id', $paymentId);
             if ($amount > $transactionResidual + .005 || $amount > $paymentResidual + .005) {
                 throw new InvalidArgumentException('L’importo supera il residuo del movimento o del pagamento.');
             }
@@ -177,34 +176,51 @@ final class BankingService
             $this->db->beginTransaction();
         }
         try {
-            $statement = $this->db->prepare(
-                'SELECT * FROM reconciliation_links WHERE id = ? AND organization_id = ? FOR UPDATE'
-            );
+            $statement = $this->db->prepare('SELECT bank_transaction_id, payment_id FROM reconciliation_links WHERE id = ? AND organization_id = ?');
             $statement->execute([$linkId, $this->organizationId]);
             $link = $statement->fetch();
             if (!$link) {
                 throw new InvalidArgumentException('Riconciliazione non trovata.');
             }
-            $this->db->prepare('DELETE FROM reconciliation_links WHERE id = ? AND organization_id = ?')
-                ->execute([$linkId, $this->organizationId]);
-            $sum = $this->db->prepare('SELECT COALESCE(SUM(matched_amount),0) FROM reconciliation_links WHERE organization_id = ? AND bank_transaction_id = ?');
-            $sum->execute([$this->organizationId, $link['bank_transaction_id']]);
-            $matched = round((float) $sum->fetchColumn(), 2);
-            $transaction = $this->db->prepare('SELECT amount FROM bank_transactions WHERE id = ? AND organization_id = ?');
+            // Same order as reconcile(); the initial link lookup is only a hint.
+            $transaction = $this->db->prepare('SELECT amount FROM bank_transactions WHERE id = ? AND organization_id = ? FOR UPDATE');
             $transaction->execute([$link['bank_transaction_id'], $this->organizationId]);
-            $total = abs((float) $transaction->fetchColumn());
+            $bankAmount = $transaction->fetchColumn();
+            $paymentRow = null;
+            if ($link['payment_id'] !== null) {
+                $payment = $this->db->prepare('SELECT amount, bank_amount FROM payments WHERE id = ? AND organization_id = ? FOR UPDATE');
+                $payment->execute([$link['payment_id'], $this->organizationId]);
+                $paymentRow = $payment->fetch();
+            }
+            if ($bankAmount === false || $paymentRow === false) {
+                throw new InvalidArgumentException('Movimento o pagamento non trovato.');
+            }
+            $current = $this->db->prepare('SELECT matched_amount FROM reconciliation_links WHERE id = ? AND organization_id = ?
+                AND bank_transaction_id = ? AND payment_id <=> ? FOR UPDATE');
+            $current->execute([$linkId, $this->organizationId, $link['bank_transaction_id'], $link['payment_id']]);
+            $removed = $current->fetchColumn();
+            if ($removed === false) {
+                throw new InvalidArgumentException('Riconciliazione non più disponibile. Ricaricare la situazione bancaria.');
+            }
+            $matched = round($this->matchedAmount('bank_transaction_id', (int) $link['bank_transaction_id']) - (float) $removed, 2);
+            $matchedPayment = $paymentRow !== null
+                ? round($this->matchedAmount('payment_id', (int) $link['payment_id']) - (float) $removed, 2)
+                : 0.0;
+            $delete = $this->db->prepare('DELETE FROM reconciliation_links WHERE id = ? AND organization_id = ? AND bank_transaction_id = ? AND payment_id <=> ?');
+            $delete->execute([$linkId, $this->organizationId, $link['bank_transaction_id'], $link['payment_id']]);
+            if ($delete->rowCount() !== 1) {
+                throw new InvalidArgumentException('Riconciliazione non più disponibile. Ricaricare la situazione bancaria.');
+            }
+            $total = abs((float) $bankAmount);
             $status = $matched <= .005 ? 'UNMATCHED' : ($matched >= $total - .005 ? 'MATCHED' : 'PARTIAL');
             $this->db->prepare('UPDATE bank_transactions SET reconciled_amount = ?, reconciliation_status = ? WHERE id = ? AND organization_id = ?')
                 ->execute([$matched, $status, $link['bank_transaction_id'], $this->organizationId]);
-            $paymentMatched = $this->db->prepare('SELECT COALESCE(SUM(matched_amount),0) FROM reconciliation_links WHERE organization_id = ? AND payment_id = ?');
-            $paymentMatched->execute([$this->organizationId, $link['payment_id']]);
-            $matchedPayment = round((float) $paymentMatched->fetchColumn(), 2);
-            $payment = $this->db->prepare('SELECT ABS(COALESCE(bank_amount, amount)) FROM payments WHERE id = ? AND organization_id = ?');
-            $payment->execute([$link['payment_id'], $this->organizationId]);
-            $paymentTotal = (float) $payment->fetchColumn();
-            $isReconciled = $matchedPayment >= $paymentTotal - .005;
-            $this->db->prepare('UPDATE payments SET reconciled = ?, reconciled_at = IF(? = 1, reconciled_at, NULL), updated_by = ?, updated_at = NOW() WHERE id = ? AND organization_id = ?')
-                ->execute([$isReconciled ? 1 : 0, $isReconciled ? 1 : 0, $this->userId, $link['payment_id'], $this->organizationId]);
+            if ($paymentRow !== null) {
+                $paymentTotal = $this->paymentMagnitude($paymentRow);
+                $isReconciled = $paymentTotal > .005 && $matchedPayment >= $paymentTotal - .005;
+                $this->db->prepare('UPDATE payments SET reconciled = ?, reconciled_at = IF(? = 1, reconciled_at, NULL), updated_by = ?, updated_at = NOW() WHERE id = ? AND organization_id = ?')
+                    ->execute([$isReconciled ? 1 : 0, $isReconciled ? 1 : 0, $this->userId, $link['payment_id'], $this->organizationId]);
+            }
             if ($ownsTransaction) {
                 $this->db->commit();
             }
@@ -214,6 +230,31 @@ final class BankingService
             }
             throw $exception;
         }
+    }
+
+    private function paymentMagnitude(array $payment): float
+    {
+        return abs((float) ($payment['bank_amount'] ?? $payment['amount']));
+    }
+
+    private function matchedAmount(string $dimension, int $id): float
+    {
+        $column = match ($dimension) {
+            'payment_id' => 'payment_id',
+            'bank_transaction_id' => 'bank_transaction_id',
+        };
+        // A caller may own an older REPEATABLE READ snapshot; use a current locking read.
+        $query = $this->db->prepare("SELECT matched_amount FROM reconciliation_links WHERE organization_id = ? AND {$column} = ? FOR UPDATE");
+        try {
+            $query->execute([$this->organizationId, $id]);
+        } catch (PDOException $error) {
+            // Some MariaDB isolation configurations reject a current read after an older snapshot.
+            if ((int) ($error->errorInfo[1] ?? 0) === 1020) {
+                throw new InvalidArgumentException('La riconciliazione è cambiata nel frattempo. Ricaricare e verificare il residuo prima di riprovare.', 0, $error);
+            }
+            throw $error;
+        }
+        return round(array_sum($query->fetchAll(PDO::FETCH_COLUMN)), 2);
     }
 
     private function date(string $value): string

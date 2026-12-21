@@ -65,12 +65,12 @@ final class ProfessionalController extends BaseController
     public function downloadPrint(string $id): never
     {
         $this->authorize();
-        [$path, $row] = $this->prints()->file((int) $id);
+        [$path, , $bytes] = $this->prints()->file((int) $id);
         header('Content-Type: application/pdf');
-        header('Content-Length: ' . filesize($path));
-        header('Content-Disposition: attachment; filename="' . basename((string) $row['file_path']) . '"');
+        header('Content-Length: ' . strlen($bytes));
+        header('Content-Disposition: attachment; filename="' . basename($path) . '"');
         header('X-Content-Type-Options: nosniff');
-        readfile($path);
+        echo $bytes;
         exit;
     }
 
@@ -115,12 +115,12 @@ final class ProfessionalController extends BaseController
     public function downloadFiling(string $id): never
     {
         $this->authorize();
-        [$path, $row] = $this->compliance()->dossier((int) $id);
+        [, $row, $bytes] = $this->compliance()->dossier((int) $id);
         header('Content-Type: application/json; charset=UTF-8');
-        header('Content-Length: ' . filesize($path));
+        header('Content-Length: ' . strlen($bytes));
         header('Content-Disposition: attachment; filename="dossier-' . strtolower((string) $row['filing_type']) . '-' . (int) $row['period_year'] . '-' . (int) $row['id'] . '.json"');
         header('X-Content-Type-Options: nosniff');
-        readfile($path);
+        echo $bytes;
         exit;
     }
 

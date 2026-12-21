@@ -64,7 +64,8 @@ final class OfficialPrintService
         $this->issues = [];
         $this->db->beginTransaction();
         try {
-        [$columns, $rows] = $this->dataset($type, $from, $to);
+        $journalIds = [];
+        [$columns, $rows] = $this->dataset($type, $from, $to, $journalIds);
         $unresolvedVat = $this->db->prepare(
             "SELECT COUNT(*) FROM document_lines l JOIN documents d ON d.id = l.document_id AND d.organization_id = l.organization_id
              WHERE l.organization_id = ? AND l.vat_article_review_required = 1
@@ -85,6 +86,7 @@ final class OfficialPrintService
         }
         $snapshot = json_encode(['version' => 'fiscal-prints-2', 'company' => $company, 'type' => $type,
             'from' => $from, 'to' => $to, 'columns' => $columns, 'rows' => $rows,
+            ...($type === 'JOURNAL' ? ['journal_entry_ids' => $journalIds] : []),
             'issues' => array_values(array_unique($this->issues)), 'generated_at' => date(DATE_ATOM)],
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $this->db->commit();
@@ -154,18 +156,36 @@ final class OfficialPrintService
             $filename = strtolower($type) . '-' . str_pad((string) $sequence, 6, '0', STR_PAD_LEFT) . '.pdf';
             $path = $directory . '/' . $filename;
             $pdf = $dompdf->output();
-            if (file_put_contents($path, $pdf, LOCK_EX) === false) {
+            $temp = tempnam($directory, 'print-');
+            if ($temp === false) {
                 throw new RuntimeException('Impossibile salvare il PDF.');
             }
-            $hash = hash_file('sha256', $path);
-            $this->db->prepare(
-                "UPDATE official_print_runs SET status = 'GENERATED', file_path = ?, file_sha256 = ?, updated_at = NOW()
-                 WHERE id = ? AND organization_id = ?"
-            )->execute([$this->relative($path), $hash, $id, $this->organizationId]);
+            $published = false;
+            try {
+                if (!str_starts_with($pdf, '%PDF-') || @file_put_contents($temp, $pdf, LOCK_EX) !== strlen($pdf)
+                    || file_exists($path) || !@rename($temp, $path)) {
+                    throw new RuntimeException('Impossibile salvare il PDF completo.');
+                }
+                $published = true;
+                $statement = $this->db->prepare(
+                    "UPDATE official_print_runs SET status = 'GENERATED', file_path = ?, file_sha256 = ?, updated_at = NOW()
+                     WHERE id = ? AND organization_id = ? AND status = 'DRAFT'"
+                );
+                $statement->execute([$this->relative($path), hash('sha256', $pdf), $id, $this->organizationId]);
+                if ($statement->rowCount() !== 1) {
+                    throw new RuntimeException('Stato della stampa non più disponibile.');
+                }
+            } catch (Throwable $exception) {
+                if ($published) { @unlink($path); }
+                throw $exception;
+            } finally {
+                if (!$published && is_file($temp)) { @unlink($temp); }
+            }
             return $id;
         } catch (Throwable $exception) {
             $this->db->prepare(
-                "UPDATE official_print_runs SET status = 'CANCELLED', notes = CONCAT(COALESCE(notes,''), ?) WHERE id = ? AND organization_id = ?"
+                "UPDATE official_print_runs SET status = 'CANCELLED', notes = CONCAT(COALESCE(notes,''), ?)
+                 WHERE id = ? AND organization_id = ? AND status = 'DRAFT'"
             )->execute(["\nErrore generazione: " . mb_substr($exception->getMessage(), 0, 300), $id, $this->organizationId]);
             throw $exception;
         }
@@ -195,10 +215,20 @@ final class OfficialPrintService
 
     public function lock(int $id): void
     {
-        [, $row] = $this->file($id);
-        $this->snapshot($row);
         $this->db->beginTransaction();
         try {
+            [, $row] = $this->file($id, true);
+            $snapshot = $this->snapshot($row);
+            $journalIds = [];
+            if ((string) $row['print_type'] === 'JOURNAL') {
+                $this->issues = [];
+                [$columns, $rows] = $this->dataset('JOURNAL', $row['period_start'], $row['period_end'], $journalIds, true);
+                $sameRows = json_encode($rows, JSON_THROW_ON_ERROR) === json_encode($snapshot['rows'] ?? null, JSON_THROW_ON_ERROR);
+                if ($this->issues || $columns !== ($snapshot['columns'] ?? null) || !$sameRows
+                    || (isset($snapshot['journal_entry_ids']) && $snapshot['journal_entry_ids'] !== $journalIds)) {
+                    throw new InvalidArgumentException('Il giornale o il riporto sono cambiati dopo la generazione. Rigenerare e validare la nuova stampa prima di bloccarla.');
+                }
+            }
             $statement = $this->db->prepare(
                 "UPDATE official_print_runs SET status = 'LOCKED', locked_at = NOW(), updated_at = NOW()
                  WHERE id = ? AND organization_id = ? AND status = 'VALIDATED' AND file_sha256 IS NOT NULL"
@@ -208,12 +238,14 @@ final class OfficialPrintService
                 throw new InvalidArgumentException('Validare la stampa prima di bloccarla.');
             }
             if ((string) $row['print_type'] === 'JOURNAL') {
-                $this->db->prepare(
-                    "UPDATE journal_entries SET is_finalized = 1, finalized_at = NOW(), finalized_by = ?,
-                            finalized_print_run_id = ?, updated_at = NOW()
-                     WHERE organization_id = ? AND status = 'POSTED' AND is_finalized = 0
-                       AND entry_date BETWEEN ? AND ?"
-                )->execute([$this->userId, $id, $this->organizationId, $row['period_start'], $row['period_end']]);
+                foreach (array_chunk($journalIds, 500) as $ids) {
+                    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+                    $this->db->prepare(
+                        "UPDATE journal_entries SET is_finalized = 1, finalized_at = NOW(), finalized_by = ?,
+                                finalized_print_run_id = ?, updated_at = NOW()
+                         WHERE organization_id = ? AND status = 'POSTED' AND is_finalized = 0 AND id IN ({$placeholders})"
+                    )->execute([$this->userId, $id, $this->organizationId, ...$ids]);
+                }
                 $lock = $this->db->prepare(
                     "INSERT INTO accounting_period_locks
                      (organization_id, scope, starts_on, ends_on, reason, locked_by, created_at)
@@ -233,32 +265,35 @@ final class OfficialPrintService
         }
     }
 
-    public function file(int $id): array
+    public function file(int $id, bool $lock = false): array
     {
-        $statement = $this->db->prepare('SELECT * FROM official_print_runs WHERE id = ? AND organization_id = ?');
+        $statement = $this->db->prepare('SELECT * FROM official_print_runs WHERE id = ? AND organization_id = ?'
+            . ($lock ? ' FOR UPDATE' : ''));
         $statement->execute([$id, $this->organizationId]);
         $row = $statement->fetch();
         if (!$row || empty($row['file_path'])) {
             throw new InvalidArgumentException('Stampa non disponibile.');
         }
-        $path = $this->basePath . '/' . ltrim((string) $row['file_path'], '/');
-        if (!is_file($path) || hash_file('sha256', $path) !== $row['file_sha256']) {
-            throw new RuntimeException('Il file non supera il controllo di integrità.');
-        }
-        return [$path, $row];
+        [$path, $bytes] = FiscalEvidenceFile::read($this->basePath, 'storage/private/official-prints/' . $this->organizationId,
+            (string) $row['file_path'], (string) $row['file_sha256']);
+        return [$path, $row, $bytes];
     }
 
     public function dossier(int $id): string
     {
-        [$path, $row] = $this->file($id);
+        [$path, $row, $bytes] = $this->file($id);
         $snapshot = $this->snapshot($row);
         $zip = new \ZipArchive();
         $temp = tempnam(dirname($path), 'dossier-');
-        if ($temp === false || $zip->open($temp, \ZipArchive::OVERWRITE) !== true) {
+        if ($temp === false) {
+            throw new RuntimeException('Impossibile creare il fascicolo.');
+        }
+        if ($zip->open($temp, \ZipArchive::OVERWRITE) !== true) {
+            @unlink($temp);
             throw new RuntimeException('Impossibile creare il fascicolo.');
         }
         try {
-            if (!$zip->addFile($path, basename($path))
+            if (!$zip->addFromString(basename($path), $bytes)
                 || !$zip->addFromString('dati.json', $row['snapshot_json'])
                 || !$zip->addFromString('manifest.json', json_encode([
                     'format' => 'LUNA2-EVIDENCE-1', 'print_id' => $id, 'organization_id' => $this->organizationId,
@@ -301,7 +336,7 @@ final class OfficialPrintService
         return $first;
     }
 
-    private function dataset(string $type, string $from, string $to): array
+    private function dataset(string $type, string $from, string $to, ?array &$journalIds = null, bool $locking = false): array
     {
         if ($type === 'LEDGERS') {
             $accounts = $this->db->prepare('SELECT id FROM chart_of_accounts WHERE organization_id = ? ORDER BY code');
@@ -321,28 +356,39 @@ final class OfficialPrintService
             return [['Conto', 'Data', 'Protocollo', 'Descrizione', 'Documento', 'Controparte', 'Dare', 'Avere', 'Saldo'], $rows];
         }
         if ($type === 'JOURNAL') {
-            $drafts = $this->db->prepare("SELECT COUNT(*) FROM journal_entries WHERE organization_id = ? AND status = 'DRAFT' AND entry_date BETWEEN ? AND ?");
-            $drafts->execute([$this->organizationId, $from, $to]);
-            if ((int) $drafts->fetchColumn() > 0) {
+            $lockSuffix = $locking ? ' FOR UPDATE' : '';
+            $entries = $this->db->prepare("SELECT id, status FROM journal_entries
+                WHERE organization_id = ? AND status IN ('DRAFT','POSTED') AND entry_date BETWEEN ? AND ?
+                ORDER BY entry_date, id" . $lockSuffix);
+            $entries->execute([$this->organizationId, $from, $to]);
+            $current = $entries->fetchAll(PDO::FETCH_KEY_PAIR);
+            if (in_array('DRAFT', $current, true)) {
                 $this->issues[] = 'Libro giornale: sono presenti scritture incomplete in bozza nel periodo selezionato.';
             }
             [$columns, $rows] = $this->query(
                 ['Data', 'Protocollo', 'Conto', 'Descrizione', 'Documento', 'Controparte', 'Tipo', 'Dare', 'Avere'],
                 "SELECT e.entry_date, e.protocol_number, CONCAT(a.code, ' · ', a.name), COALESCE(NULLIF(l.description,''), e.description),
                         e.document_number, e.counterparty, e.entry_type,
-                        l.debit, l.credit
+                        l.debit, l.credit, e.id
                  FROM journal_entries e
                  INNER JOIN journal_entry_lines l ON l.journal_entry_id = e.id AND l.organization_id = e.organization_id
                  INNER JOIN chart_of_accounts a ON a.id = l.account_id AND a.organization_id = e.organization_id
                   WHERE e.organization_id = ? AND e.status = 'POSTED' AND e.entry_date BETWEEN ? AND ?
-                  ORDER BY e.entry_date, e.id, l.line_number",
+                  ORDER BY e.entry_date, e.id, l.line_number" . $lockSuffix,
                 [$this->organizationId, $from, $to],
             );
+            $journalIds = [];
+            foreach ($rows as &$row) { $journalIds[(int) array_pop($row)] = true; }
+            unset($row);
+            $journalIds = array_keys($journalIds);
+            if (array_diff(array_keys(array_filter($current, static fn (string $status): bool => $status === 'POSTED')), $journalIds)) {
+                $this->issues[] = 'Libro giornale: sono presenti scritture contabilizzate senza righe stampabili.';
+            }
             $debit = round(array_sum(array_column($rows, 7)), 2);
             $credit = round(array_sum(array_column($rows, 8)), 2);
             $carry = $this->db->prepare("SELECT COALESCE(SUM(l.debit),0), COALESCE(SUM(l.credit),0)
                 FROM journal_entries e JOIN journal_entry_lines l ON l.journal_entry_id = e.id AND l.organization_id = e.organization_id
-                WHERE e.organization_id = ? AND e.status = 'POSTED' AND e.entry_date >= ? AND e.entry_date < ?");
+                WHERE e.organization_id = ? AND e.status = 'POSTED' AND e.entry_date >= ? AND e.entry_date < ?" . $lockSuffix);
             $carry->execute([$this->organizationId, substr($from, 0, 4) . '-01-01', $from]);
             [$carryDebit, $carryCredit] = array_map('floatval', $carry->fetch(PDO::FETCH_NUM));
             $progressDebit = (int) round($carryDebit * 100); $progressCredit = (int) round($carryCredit * 100);

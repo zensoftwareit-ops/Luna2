@@ -172,6 +172,17 @@ try {
         'B2 a channel without a webhook key never queues a request');
 
     $notes = '/help/whats-new';
+    // Smoke the packaged release first, then replay historical B3 scenarios against an isolated manifest.
+    $runtimePath = $clone . '/config/whats-new/manifest.json';
+    $runtimeManifest = file_get_contents($runtimePath);
+    $catalog = json_decode($runtimeManifest, true, 12, JSON_THROW_ON_ERROR);
+    $db->exec("INSERT INTO module_settings (organization_id,module_key,enabled) VALUES ($orgA,'accounting',1) ON DUPLICATE KEY UPDATE enabled=1");
+    [$code, $currentNotes] = $request($notes . '/pending', $ownerCookie);
+    $assert($code === 200 && (json_decode($currentNotes, true)['releases'][0]['release_id'] ?? null) === $catalog['current_release'],
+        'L29 packaged release is offered first for an authorized user');
+    file_put_contents($runtimePath, json_encode(array_replace($catalog, [
+        'releases'=>['luna-000001'], 'current_release'=>'luna-000001',
+    ]), JSON_THROW_ON_ERROR));
     [$code] = $request($notes . '/pending', $anonymous);
     $assert($code === 302, 'L29 anonymous request cannot read the catalog');
     [$code, $pending] = $request($notes . '/pending', $ownerCookie);
@@ -236,6 +247,9 @@ try {
         }
     }
 } finally {
+    if (isset($runtimeManifest) && is_string($runtimeManifest)) {
+        file_put_contents($runtimePath, $runtimeManifest);
+    }
     proc_terminate($proc);
     proc_close($proc);
 }

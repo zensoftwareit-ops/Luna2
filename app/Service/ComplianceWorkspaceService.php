@@ -167,11 +167,9 @@ final class ComplianceWorkspaceService
         if (!$row || empty($row['output_path'])) {
             throw new InvalidArgumentException('Dossier non disponibile.');
         }
-        $path = $this->basePath . '/' . ltrim((string) $row['output_path'], '/');
-        if (!is_file($path) || hash_file('sha256', $path) !== $row['output_sha256']) {
-            throw new RuntimeException('Il dossier non supera il controllo di integrità.');
-        }
-        return [$path, $row];
+        [$path, $bytes] = FiscalEvidenceFile::read($this->basePath, 'storage/private/compliance/' . $this->organizationId,
+            (string) $row['output_path'], (string) $row['output_sha256']);
+        return [$path, $row, $bytes];
     }
 
     private function snapshot(string $type, int $year, ?string $periodCode): array

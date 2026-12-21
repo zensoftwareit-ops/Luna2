@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "release_id": "luna-000002",
+  "display_version": "6.10.0",
+  "release_order": 2,
+  "published_on": "2026-12-21",
+  "entries": [
+    {"entry_id":"giornale","category":"important","title":"Il Libro giornale si blocca solo se è ancora aggiornato","summary":"Se una scrittura o il riporto sono cambiati dopo la generazione, rigenera e valida una nuova stampa. Il tentativo rifiutato non chiude il periodo.","audience":{"module":"accounting","permission":"accounting.read"}},
+    {"entry_id":"annuale","category":"fix","title":"Il prospetto IVA annuale bloccato resta invariato","summary":"Un prospetto bloccato non può tornare in bozza o essere sovrascritto da una nuova elaborazione.","audience":{"module":"accounting","permission":"accounting.read"}},
+    {"entry_id":"tesoreria","category":"fix","title":"Riconciliazione bancaria: controllo sul residuo aggiornato","summary":"Se un altro operatore ha già abbinato parte del pagamento, Luna rifiuta l’importo eccedente. Ricarica la pagina e verifica il residuo prima di riprovare.","audience":{"module":"accounting","permission":"accounting.read"}}
+  ]
+}

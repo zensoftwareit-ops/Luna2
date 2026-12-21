@@ -138,10 +138,10 @@ final class VatComplianceService
             "INSERT INTO lipe_communications
              (organization_id, fiscal_year, quarter_number, schema_version, payload_json, validation_json,
               status, created_by, updated_by, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, NOW(), NOW())
-             ON DUPLICATE KEY UPDATE schema_version = VALUES(schema_version), payload_json = VALUES(payload_json),
+             VALUES (?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, NOW(), NOW())"
+            . ($current ? " ON DUPLICATE KEY UPDATE schema_version = VALUES(schema_version), payload_json = VALUES(payload_json),
               validation_json = VALUES(validation_json), status = 'DRAFT', export_checksum = NULL,
-              updated_by = VALUES(updated_by), updated_at = NOW()"
+              updated_by = VALUES(updated_by), updated_at = NOW()" : '')
         );
         $statement->execute([
             $this->organizationId, $year, $quarter, $settings['lipe_schema_version'],
@@ -179,7 +179,20 @@ final class VatComplianceService
         if ($year < 2000 || $year > 2200) {
             throw new InvalidArgumentException('Anno IVA non valido.');
         }
-        $existing = $this->db->prepare('SELECT id, status FROM vat_annual_summaries WHERE organization_id = ? AND fiscal_year = ?');
+        $this->db->beginTransaction();
+        try {
+            $id = $this->buildAnnual($year);
+            $this->db->commit();
+            return $id;
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $exception;
+        }
+    }
+
+    private function buildAnnual(int $year): int
+    {
+        $existing = $this->db->prepare('SELECT id, status FROM vat_annual_summaries WHERE organization_id = ? AND fiscal_year = ? FOR UPDATE');
         $existing->execute([$this->organizationId, $year]);
         $current = $existing->fetch();
         if ($current && in_array($current['status'], ['LOCKED', 'EXPORTED'], true)) {
@@ -261,14 +274,14 @@ final class VatComplianceService
              (organization_id, fiscal_year, schema_version, sales_taxable, purchases_taxable, capital_goods_taxable, capital_goods_vat, vat_debit, vat_credit,
               adjustments_debit, adjustments_credit, prior_credit, payments_amount, final_balance, detail_json,
               validation_json, status, created_by, updated_by, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, NOW(), NOW())
-             ON DUPLICATE KEY UPDATE schema_version = VALUES(schema_version), sales_taxable = VALUES(sales_taxable),
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, NOW(), NOW())"
+            . ($current ? " ON DUPLICATE KEY UPDATE schema_version = VALUES(schema_version), sales_taxable = VALUES(sales_taxable),
               purchases_taxable = VALUES(purchases_taxable), capital_goods_taxable = VALUES(capital_goods_taxable),
               capital_goods_vat = VALUES(capital_goods_vat), vat_debit = VALUES(vat_debit), vat_credit = VALUES(vat_credit),
               adjustments_debit = VALUES(adjustments_debit), adjustments_credit = VALUES(adjustments_credit),
               prior_credit = VALUES(prior_credit), payments_amount = VALUES(payments_amount), final_balance = VALUES(final_balance),
               detail_json = VALUES(detail_json), validation_json = VALUES(validation_json), status = 'DRAFT',
-              export_checksum = NULL, updated_by = VALUES(updated_by), updated_at = NOW()"
+              export_checksum = NULL, updated_by = VALUES(updated_by), updated_at = NOW()" : '')
         );
         $statement->execute([
             $this->organizationId, $year, $settings['vat_return_schema_version'], $totals['sales_taxable'],
@@ -285,29 +298,38 @@ final class VatComplianceService
         if (!in_array($table, $allowedTables, true) || !in_array($status, ['DRAFT','REVIEWED','LOCKED'], true)) {
             throw new InvalidArgumentException('Stato del prospetto non valido.');
         }
-        if (in_array($status, ['REVIEWED','LOCKED'], true)) {
+        $this->db->beginTransaction();
+        try {
             $detail = $table === 'lipe_communications' ? ', payload_json' : '';
-            $check = $this->db->prepare("SELECT validation_json{$detail} FROM `{$table}` WHERE id = ? AND organization_id = ?");
+            $check = $this->db->prepare("SELECT status, validation_json{$detail} FROM `{$table}` WHERE id = ? AND organization_id = ? FOR UPDATE");
             $check->execute([$id, $this->organizationId]);
-            $snapshot = $check->fetch() ?: [];
-            $validation = json_decode((string) ($snapshot['validation_json'] ?? ''), true);
-            if ($table === 'lipe_communications' && empty(json_decode((string) ($snapshot['payload_json'] ?? ''), true)['article_detail_version'])) {
-                throw new RuntimeException('Prospetto storico senza classificazione per articolo: non è verificato con i nuovi criteri.');
+            $snapshot = $check->fetch();
+            if (!$snapshot || in_array($snapshot['status'], ['LOCKED','EXPORTED'], true)) {
+                throw new InvalidArgumentException('Prospetto non trovato o già bloccato.');
             }
-            if (!is_array($validation) || empty($validation['valid'])) {
-                throw new RuntimeException('Il prospetto contiene anomalie e non può essere revisionato o bloccato.');
+            $reviewed = in_array($status, ['REVIEWED','LOCKED'], true);
+            if ($reviewed) {
+                $validation = json_decode((string) ($snapshot['validation_json'] ?? ''), true);
+                if ($table === 'lipe_communications' && empty(json_decode((string) ($snapshot['payload_json'] ?? ''), true)['article_detail_version'])) {
+                    throw new RuntimeException('Prospetto storico senza classificazione per articolo: non è verificato con i nuovi criteri.');
+                }
+                if (!is_array($validation) || empty($validation['valid'])) {
+                    throw new RuntimeException('Il prospetto contiene anomalie e non può essere revisionato o bloccato.');
+                }
             }
-        }
-        $reviewed = in_array($status, ['REVIEWED','LOCKED'], true);
-        $statement = $this->db->prepare(
-            "UPDATE `{$table}` SET status = ?, reviewed_by = IF(? = 1, ?, reviewed_by),
-             reviewed_at = IF(? = 1, NOW(), reviewed_at), updated_by = ?, updated_at = NOW()
-             WHERE id = ? AND organization_id = ?"
-            . ($table === 'lipe_communications' ? " AND status NOT IN ('LOCKED','EXPORTED')" : '')
-        );
-        $statement->execute([$status, $reviewed ? 1 : 0, $this->userId, $reviewed ? 1 : 0, $this->userId, $id, $this->organizationId]);
-        if ($statement->rowCount() === 0) {
-            throw new InvalidArgumentException('Prospetto non trovato, invariato o già bloccato.');
+            $statement = $this->db->prepare(
+                "UPDATE `{$table}` SET status = ?, reviewed_by = IF(? = 1, ?, reviewed_by),
+                 reviewed_at = IF(? = 1, NOW(), reviewed_at), updated_by = ?, updated_at = NOW()
+                 WHERE id = ? AND organization_id = ? AND status NOT IN ('LOCKED','EXPORTED')"
+            );
+            $statement->execute([$status, (int) $reviewed, $this->userId, (int) $reviewed, $this->userId, $id, $this->organizationId]);
+            if ($statement->rowCount() === 0) {
+                throw new InvalidArgumentException('Prospetto non trovato, invariato o già bloccato.');
+            }
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $exception;
         }
     }
 
