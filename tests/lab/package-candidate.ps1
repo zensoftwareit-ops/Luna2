@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{7,40}\z')][string]$Commit,
-    [Parameter(Mandatory)][ValidateSet('B1','B2','B3','B4')][string]$Milestone,
+    [Parameter(Mandatory)][ValidateSet('B1','B2','B3','B4','B5')][string]$Milestone,
     [Parameter(Mandatory)][string]$ComposerPhar,
     [string]$Php = 'php'
 )

@@ -10,7 +10,7 @@ $replaceManifest = static function (array $releases, string|null $current) use (
     file_put_contents($path, json_encode(array_replace($manifest, ['releases'=>$releases, 'current_release'=>$current]), JSON_THROW_ON_ERROR));
 };
 $fake = static function (int $order, string $date, array $entries) use ($first, $dir): string {
-    $id = sprintf('luna-%06d', $order);
+    $id = sprintf('test-luna-%06d', $order);
     file_put_contents("$dir/$id.json", json_encode(array_replace($first, [
         'release_id'=>$id,'release_order'=>$order,'display_version'=>"6.9.$order-test",'published_on'=>$date,'entries'=>$entries,
     ]), JSON_THROW_ON_ERROR));

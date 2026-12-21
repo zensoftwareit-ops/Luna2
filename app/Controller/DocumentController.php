@@ -7,6 +7,9 @@ namespace Luna\Controller;
 use Dompdf\Dompdf;
 use InvalidArgumentException;
 use Luna\Core\Auth;
+use Luna\Core\Env;
+use Luna\Core\PermissionGate;
+use Luna\Core\SystemHealth;
 use Luna\Core\View;
 use Luna\Service\AccountingService;
 use Luna\Service\EinvoiceService;
@@ -21,6 +24,7 @@ use Throwable;
 final class DocumentController extends BaseController
 {
     private const SDI_ROLES = ['OWNER', 'ADMIN', 'ACCOUNTANT'];
+    private const CONVERSION_ROLES = ['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES'];
     private const TYPES = [
         'quotes' => ['feature' => 'sales', 'code' => 'QUOTE', 'title' => 'Preventivi', 'singular' => 'Preventivo', 'prefix' => 'PREV', 'counterparty' => 'customer'],
         'orders' => ['feature' => 'sales', 'code' => 'SALES_ORDER', 'title' => 'Ordini clienti', 'singular' => 'Ordine', 'prefix' => 'ORD', 'counterparty' => 'customer'],
@@ -236,18 +240,31 @@ final class DocumentController extends BaseController
         $definition = $this->type($type);
         [$document, $lines] = $this->loadDocument((int) $id, $definition['code']);
         $workflow = new DocumentWorkflowService($this->db, Auth::organizationId(), Auth::id());
-        $conversionTargets = $workflow->targets($definition['code']);
+        $role = (string) (Auth::user()['role'] ?? '');
+        $gate = new PermissionGate($this->config['permissions']);
+        $hasWrite = $gate->allows($role, $definition['feature'] . '.write');
+        $canConvert = (in_array($role, self::CONVERSION_ROLES, true) && ($hasWrite || $gate->enforcement() !== 'enforce'))
+            || (in_array($role, ['MANAGER','OPERATOR'], true) && $hasWrite);
+        $conversionTargets = $canConvert && !in_array($document['status'], ['CANCELLED', 'REJECTED'], true)
+            ? $workflow->targets($definition['code']) : [];
+        $conversionPreviewEnabled = $conversionTargets && $hasWrite && $this->conversionPreviewEnabled();
         $targetSlugs = [];
+        $features = $this->view->features();
         foreach (self::TYPES as $slug => $config) {
-            $targetSlugs[$config['code']] = ['slug' => $slug, 'label' => $config['singular']];
+            $targetSlugs[$config['code']] = ['slug' => $slug, 'label' => $config['singular'],
+                'readable' => !empty($features[$config['feature']]['enabled']) && $gate->allows($role, $config['feature'] . '.read')];
         }
         $statement = $this->db->prepare('SELECT id, code, name FROM warehouses WHERE organization_id = ? AND active = 1 ORDER BY code');
         $statement->execute([Auth::organizationId()]);
         $warehouses = $statement->fetchAll();
-        $statement = $this->db->prepare('SELECT dl.*, d.number, d.document_type, d.document_date FROM document_links dl INNER JOIN documents d ON d.id = dl.target_document_id WHERE dl.organization_id = ? AND dl.source_document_id = ? ORDER BY dl.id DESC');
+        $statement = $this->db->prepare('SELECT dl.*, d.number, d.document_type, d.document_date FROM document_links dl INNER JOIN documents d
+            ON d.id = dl.target_document_id AND d.organization_id = dl.organization_id
+            WHERE dl.organization_id = ? AND dl.source_document_id = ? ORDER BY dl.id DESC');
         $statement->execute([Auth::organizationId(), (int) $id]);
         $outgoingLinks = $statement->fetchAll();
-        $statement = $this->db->prepare('SELECT dl.*, d.number, d.document_type, d.document_date FROM document_links dl INNER JOIN documents d ON d.id = dl.source_document_id WHERE dl.organization_id = ? AND dl.target_document_id = ? ORDER BY dl.id DESC');
+        $statement = $this->db->prepare('SELECT dl.*, d.number, d.document_type, d.document_date FROM document_links dl INNER JOIN documents d
+            ON d.id = dl.source_document_id AND d.organization_id = dl.organization_id
+            WHERE dl.organization_id = ? AND dl.target_document_id = ? ORDER BY dl.id DESC');
         $statement->execute([Auth::organizationId(), (int) $id]);
         $incomingLinks = $statement->fetchAll();
         $transmission = null;
@@ -256,13 +273,13 @@ final class DocumentController extends BaseController
             $statement->execute([Auth::organizationId(), (int) $id]);
             $transmission = $statement->fetch() ?: null;
         }
-        $this->view->render('documents/view', compact('type', 'definition', 'document', 'lines', 'conversionTargets', 'targetSlugs', 'warehouses', 'outgoingLinks', 'incomingLinks', 'transmission') + ['title' => $definition['singular'] . ' ' . $document['number']]);
+        $this->view->render('documents/view', compact('type', 'definition', 'document', 'lines', 'conversionTargets', 'conversionPreviewEnabled',
+            'targetSlugs', 'warehouses', 'outgoingLinks', 'incomingLinks', 'transmission') + ['title' => $definition['singular'] . ' ' . $document['number']]);
     }
 
     public function convert(string $type, string $id): never
     {
-        $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES']);
-        $definition = $this->type($type);
+        $definition = $this->conversionSource($type, (int) $id);
         $targetType = strtoupper((string) ($_POST['target_type'] ?? ''));
         $quantities = [];
         foreach ((array) ($_POST['quantities'] ?? []) as $lineId => $quantity) {
@@ -279,6 +296,107 @@ final class DocumentController extends BaseController
         if (!$targetSlug) { throw new InvalidArgumentException('Tipo documento di destinazione non valido.'); }
         $this->audit('CONVERT', 'documents', (int) $id, ['source_type' => $definition['code'], 'target_type' => $targetType, 'target_id' => $targetId]);
         $this->redirect('/documents/' . $targetSlug . '/' . $targetId, 'Documento convertito correttamente.');
+    }
+
+    public function conversionPreview(string $type, string $id): never
+    {
+        $this->conversionSource($type, (int) $id, true);
+        $path = '/documents/' . $type . '/' . (int) $id;
+        try {
+            $target = is_string($_POST['target_type'] ?? null) ? $_POST['target_type'] : '';
+            [$targetSlug, $targetDefinition] = $this->conversionTarget($target);
+            $date = is_string($_POST['document_date'] ?? null) ? $_POST['document_date'] : '';
+            $warehouseInput = $_POST['warehouse_id'] ?? '';
+            if ($warehouseInput !== '' && (!is_string($warehouseInput) || !ctype_digit($warehouseInput) || (int) $warehouseInput < 1)) {
+                throw new InvalidArgumentException('Magazzino non valido.');
+            }
+            $warehouseId = $warehouseInput === '' ? null : (int) $warehouseInput;
+            $input = $_POST['quantities'] ?? null;
+            if (!is_array($input) || !$input || count($input) > 999) {
+                throw new InvalidArgumentException('Seleziona le righe da convertire.');
+            }
+            $quantities = [];
+            foreach ($input as $lineId => $value) {
+                if (!ctype_digit((string) $lineId) || !is_string($value) || ($value !== '' && !preg_match('/\A\d{1,12}(?:[.,]\d{1,4})?\z/D', $value))) {
+                    throw new InvalidArgumentException('Quantità non valida: usa fino a quattro decimali.');
+                }
+                $quantities[(int) $lineId] = (float) str_replace(',', '.', $value);
+            }
+            $plan = (new DocumentWorkflowService($this->db, Auth::organizationId(), Auth::id()))->preview((int) $id, $target, $quantities, $date, $warehouseId);
+        } catch (InvalidArgumentException $exception) {
+            $this->redirect($path, $exception->getMessage(), 'error');
+        }
+        $requestKey = bin2hex(random_bytes(16));
+        $previews = array_filter($_SESSION['conversion_previews'] ?? [], static fn (array $preview): bool => $preview['expires'] >= time());
+        $previews = array_slice($previews, -7, null, true);
+        $previews[$requestKey] = [
+            'user' => Auth::id(), 'organization' => Auth::organizationId(), 'source' => (int) $id, 'type' => $type,
+            'target' => $target, 'date' => $date, 'warehouse' => $warehouseId, 'quantities' => $quantities,
+            'hash' => $plan['hash'], 'expires' => time() + 1200,
+        ];
+        $_SESSION['conversion_previews'] = $previews;
+        header('Cache-Control: private, no-store');
+        $this->view->render('documents/conversion-preview', compact('plan', 'targetDefinition', 'path', 'requestKey') + ['title' => 'Anteprima conversione']);
+    }
+
+    public function confirmConversion(string $type, string $id): never
+    {
+        $definition = $this->conversionSource($type, (int) $id, true);
+        $path = '/documents/' . $type . '/' . (int) $id;
+        $key = is_string($_POST['request_key'] ?? null) ? $_POST['request_key'] : '';
+        $preview = $_SESSION['conversion_previews'][$key] ?? null;
+        if (!is_array($preview) || $preview['expires'] < time() || $preview['user'] !== Auth::id()
+            || $preview['organization'] !== Auth::organizationId() || $preview['source'] !== (int) $id || $preview['type'] !== $type) {
+            $this->redirect($path, 'Anteprima scaduta o non disponibile. Riapri il documento e genera una nuova anteprima.', 'error');
+        }
+        try {
+            [$targetSlug] = $this->conversionTarget($preview['target']);
+            $targetId = (new DocumentWorkflowService($this->db, Auth::organizationId(), Auth::id()))->convert(
+                (int) $id, $preview['target'], $preview['quantities'], $preview['date'], $preview['warehouse'], $key, $preview['hash'], $replayed,
+            );
+        } catch (InvalidArgumentException $exception) {
+            unset($_SESSION['conversion_previews'][$key]);
+            $this->redirect($path, $exception->getMessage(), 'error');
+        }
+        if (!$replayed) {
+            $this->audit('CONVERT', 'documents', (int) $id, ['source_type'=>$definition['code'], 'target_type'=>$preview['target'], 'target_id'=>$targetId]);
+        }
+        $this->redirect('/documents/' . $targetSlug . '/' . $targetId, $replayed ? 'Bozza già creata: nessun duplicato.' : 'Bozza collegata creata.');
+    }
+
+    private function conversionPreviewEnabled(): bool
+    {
+        return Env::bool('LUNA_B5_CONVERSION_PREVIEW', true) && SystemHealth::tableExists($this->db, 'document_conversion_requests');
+    }
+
+    private function conversionSource(string $type, int $id, bool $requirePreview = false): array
+    {
+        $definition = $this->type($type);
+        $this->requireRoles(self::CONVERSION_ROLES);
+        if ($requirePreview) {
+            $this->requirePermission($definition['feature'] . '.write');
+            if (!$this->conversionPreviewEnabled()) {
+                $this->view->render('error', ['title' => 'Anteprima non disponibile', 'message' => 'Riapri il documento per usare la conversione disponibile.'], 404);
+            }
+        }
+        $query = $this->db->prepare('SELECT id FROM documents WHERE id = ? AND organization_id = ? AND document_type = ?');
+        $query->execute([$id, Auth::organizationId(), $definition['code']]);
+        if ($query->fetchColumn() === false) {
+            $this->view->render('error', ['title' => 'Documento non trovato', 'message' => 'Il documento sorgente non è disponibile.'], 404);
+        }
+        return $definition;
+    }
+
+    private function conversionTarget(string $target): array
+    {
+        foreach (self::TYPES as $slug => $definition) {
+            if ($definition['code'] === $target) {
+                $this->requireFeature($definition['feature']);
+                $this->requirePermission($definition['feature'] . '.write');
+                return [$slug, $definition];
+            }
+        }
+        throw new InvalidArgumentException('Tipo documento di destinazione non valido.');
     }
 
     public function renameDraftNumber(string $type, string $id): never

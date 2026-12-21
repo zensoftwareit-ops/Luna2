@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "release_id": "luna-000003",
+  "display_version": "6.11.0",
+  "release_order": 3,
+  "published_on": "2026-12-21",
+  "entries": [
+    {"entry_id":"conversione","category":"feature","title":"Controlla le quantità prima di creare una bozza","summary":"Da un documento convertibile, scegli Rivedi conversione. La bozza viene creata solo alla conferma; ripetere la conferma non ne crea un’altra.","audience":{"module":"sales","permission":"sales.write"}},
+    {"entry_id":"anagrafiche","category":"feature","title":"Controllo dei possibili duplicati nelle anagrafiche","summary":"Negli elenchi Clienti e Fornitori, Verifica duplicati raggruppa schede con lo stesso identificativo. Nessuna scheda viene unita o modificata automaticamente.","audience":{"module":"anagraphics","permission":"anagraphics.read"}},
+    {"entry_id":"ordini-fornitori","category":"improvement","title":"Anteprima anche per gli ordini fornitori","summary":"Verifica le righe selezionate prima di creare la bozza collegata. L’anteprima non contabilizza né invia documenti.","audience":{"module":"purchases","permission":"purchases.write"}}
+  ]
+}

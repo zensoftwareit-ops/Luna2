@@ -32,7 +32,10 @@ $exportQuery = http_build_query(array_filter([
         <h1><?= View::e($module['title']) ?></h1>
         <p><?= number_format($total, 0, ',', '.') ?> record<?= $search !== '' || $filterCount ? ' corrispondenti ai filtri' : ' disponibili' ?>.</p>
     </div>
-    <a class="button primary" href="/r/<?= View::e($slug) ?>/create"><?= View::icon('plus') ?> Nuovo <?= View::e(mb_strtolower($module['singular'])) ?></a>
+    <div class="inline-actions">
+        <?php if (!empty($canReviewDuplicates)): ?><a class="button ghost" href="/r/<?= View::e($slug) ?>/review-duplicates"><?= View::icon('search') ?> Verifica duplicati</a><?php endif; ?>
+        <a class="button primary" href="/r/<?= View::e($slug) ?>/create"><?= View::icon('plus') ?> Nuovo <?= View::e(mb_strtolower($module['singular'])) ?></a>
+    </div>
 </section>
 
 <?php if ($savedViews): ?>

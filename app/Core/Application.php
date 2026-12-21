@@ -94,6 +94,7 @@ final class Application
 
         $router->add('GET', '/r/{module}', [ResourceController::class, 'index']);
         $router->add('GET', '/r/{module}/create', [ResourceController::class, 'create']);
+        $router->add('GET', '/r/{module}/review-duplicates', [ResourceController::class, 'reviewDuplicates']);
         $router->add('GET', '/r/{module}/export', [ResourceController::class, 'export']);
         $router->add('GET', '/r/{module}/export/{format}', [ResourceController::class, 'export']);
         $router->add('GET', '/r/{module}/{id}/edit', [ResourceController::class, 'edit']);
@@ -138,6 +139,8 @@ final class Application
         $router->add('POST', '/documents/{type}/{id}/number', [DocumentController::class, 'renameDraftNumber']);
         $router->add('POST', '/documents/{type}/{id}/registration-date', [DocumentController::class, 'registrationDate']);
         $router->add('POST', '/documents/{type}/{id}/convert', [DocumentController::class, 'convert']);
+        $router->add('POST', '/documents/{type}/{id}/convert-preview', [DocumentController::class, 'conversionPreview']);
+        $router->add('POST', '/documents/{type}/{id}/convert-confirm', [DocumentController::class, 'confirmConversion']);
 
         $router->add('GET', '/operations/logistics', [LogisticsController::class, 'index']);
         $router->add('POST', '/operations/logistics/movement', [LogisticsController::class, 'movement']);

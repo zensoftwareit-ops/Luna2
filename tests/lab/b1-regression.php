@@ -100,6 +100,17 @@ $assert($code === 0 && substr_count($output, 'Applicata:') === 1 && str_contains
     && (int) $upgrade->query('SELECT COUNT(*) FROM release_acknowledgements')->fetchColumn() === 0,
     'B3 additive upgrade from B2 preserves identity and business data without backfilling acknowledgements');
 
+// B4 -> B5 boundary. Existing organization, accounting witness and release history are unchanged.
+$upgrade->exec('DROP TABLE document_conversion_requests');
+$upgrade->exec("DELETE FROM migration_steps WHERE migration='041_document_conversion_requests.sql'");
+$upgrade->exec("DELETE FROM migrations WHERE migration='041_document_conversion_requests.sql'");
+[$code, $output] = $runMigration('luna_b1_independent');
+$assert($code === 0 && substr_count($output, 'Applicata:') === 1 && str_contains($output, 'Applicata: 041_document_conversion_requests.sql')
+    && $upgradeId === $upgrade->query('SELECT installation_uuid FROM instance_identity')->fetchColumn()
+    && $upgrade->query("SELECT name FROM chart_of_accounts WHERE organization_id=$upgradeOrg AND code='B1-WITNESS'")->fetchColumn() === 'Conto esistente'
+    && (int) $upgrade->query('SELECT COUNT(*) FROM document_conversion_requests')->fetchColumn() === 0,
+    'B5 additive upgrade preserves identity and existing data without backfilling conversion requests');
+
 // Application regression: stage the real normalized CSV importer on synthetic data.
 $db->exec("INSERT INTO organizations (business_name) VALUES ('B1 Lab'), ('B1 Other')");
 $org = (int) $db->query("SELECT id FROM organizations WHERE business_name='B1 Lab'")->fetchColumn();

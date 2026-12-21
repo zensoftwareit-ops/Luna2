@@ -17,6 +17,7 @@ final class ReleaseNotes
         'fix' => 'Correzione', 'important' => 'Comunicazione importante',
     ];
     private const AUDIENCES = [
+        'anagraphics' => ['anagraphics.read'],
         'sales' => ['sales.read', 'sales.write', 'sales.export'],
         'purchases' => ['purchases.read', 'purchases.write', 'purchases.export'],
         'imports' => ['imports.read', 'imports.write'],

@@ -171,6 +171,8 @@ try {
     $assert($code!==202 && (int)$db->query("SELECT COUNT(*) FROM ecommerce_sync_queue WHERE ecommerce_channel_id=$missingKey")->fetchColumn()===0,
         'B2 a channel without a webhook key never queues a request');
 
+    require __DIR__ . '/b5-http-cases.php';
+
     $notes = '/help/whats-new';
     // Smoke the packaged release first, then replay historical B3 scenarios against an isolated manifest.
     $runtimePath = $clone . '/config/whats-new/manifest.json';

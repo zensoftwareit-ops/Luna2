@@ -6,7 +6,10 @@ namespace Luna\Controller;
 
 use InvalidArgumentException;
 use Luna\Core\Auth;
+use Luna\Core\Env;
+use Luna\Core\PermissionGate;
 use Luna\Service\PartyAutomationService;
+use Luna\Service\PartyReviewService;
 use Luna\Service\TabularExportService;
 use Luna\Service\VatLookupService;
 use Luna\Service\WorkspaceService;
@@ -104,11 +107,34 @@ final class ResourceController extends BaseController
         $statement->execute($params);
         $rows = $statement->fetchAll();
         $savedViews = (new WorkspaceService($this->db, Auth::organizationId(), Auth::id()))->savedViews($slug);
+        $role = (string) (Auth::user()['role'] ?? '');
+        $canReviewDuplicates = in_array($slug, ['customers','suppliers'], true) && Env::bool('LUNA_B5_PARTY_REVIEW', true)
+            && (new PermissionGate($this->config['permissions']))->allows($role, 'anagraphics.read');
 
         $this->view->render('resource/index', compact(
             'slug', 'module', 'rows', 'search', 'filters', 'filterFields', 'sort', 'direction',
-            'dateFrom', 'dateTo', 'perPage', 'page', 'pages', 'total', 'savedViews'
+            'dateFrom', 'dateTo', 'perPage', 'page', 'pages', 'total', 'savedViews', 'canReviewDuplicates'
         ) + ['title' => $module['title']]);
+    }
+
+    public function reviewDuplicates(string $slug): never
+    {
+        if (!Env::bool('LUNA_B5_PARTY_REVIEW', true) || !in_array($slug, ['customers','suppliers'], true)) {
+            $this->view->render('error', ['title' => 'Controllo non disponibile', 'message' => 'Torna all’elenco per consultare le anagrafiche.'], 404);
+        }
+        $module = $this->module($slug);
+        $this->requireModuleReadRole($module);
+        $this->requirePermission('anagraphics.read');
+        header('Cache-Control: private, no-store');
+        header('Referrer-Policy: same-origin');
+        $field = is_string($_GET['field'] ?? null) && isset(PartyReviewService::IDENTIFIERS[$_GET['field']]) ? $_GET['field'] : 'vat_number';
+        $page = max(1, min(500, is_scalar($_GET['page'] ?? null) ? (int) $_GET['page'] : 1));
+        $report = (new PartyReviewService($this->db, Auth::organizationId()))->scan($slug, $field, $page);
+        $role = (string) (Auth::user()['role'] ?? '');
+        // The link goes to the existing edit route; read-only users get no edit shortcut.
+        $canEdit = in_array($role, ['OWNER','ADMIN','ACCOUNTANT','SALES','MANAGER','OPERATOR'], true)
+            && (new PermissionGate($this->config['permissions']))->allows($role, 'anagraphics.write');
+        $this->view->render('resource/party-review', compact('slug','module','field','page','report','canEdit') + ['title' => 'Controllo anagrafiche']);
     }
 
     public function create(string $slug): never
