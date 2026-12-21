@@ -7,6 +7,7 @@ namespace Luna\Service;
 use GuzzleHttp\Client;
 use InvalidArgumentException;
 use PDO;
+use PDOException;
 use Throwable;
 
 final class EcommerceService
@@ -72,16 +73,58 @@ final class EcommerceService
     {
         $channel = $this->channel($channelId);
         $credentials = $this->credentials($channel, true);
-        $valid = $this->verifySignature($channel, $rawBody, $headers, $credentials);
-        $this->db->prepare("INSERT INTO webhook_events (organization_id, channel_id, provider, event_type, external_id, signature_valid, payload_json, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'RECEIVED', NOW()) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)")
-            ->execute([$this->organizationId, $channelId, $channel['platform'], $eventType, $externalId ?: hash('sha256', $rawBody), $valid ? 1 : 0, $rawBody]);
-        $id = (int) $this->db->lastInsertId();
-        if (!$valid) {
-            $this->db->prepare("UPDATE webhook_events SET status = 'ERROR', error_message = 'Firma webhook non valida' WHERE id = ?")->execute([$id]);
+        if (!$this->verifySignature($channel, $rawBody, $headers, $credentials)) {
             throw new InvalidArgumentException('Firma webhook non valida.');
         }
-        $this->enqueue($channelId, 'PROCESS_WEBHOOK', 'webhook_events', $id, json_decode($rawBody, true) ?: []);
-        return $id;
+        $payload = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($payload)) {
+            throw new InvalidArgumentException('Dati webhook non validi.');
+        }
+        // An order ID identifies the business object, not the delivery.
+        $delivery = 'delivery-v2:' . hash('sha256', json_encode($externalId !== ''
+            ? [$channelId, 'delivery', $externalId]
+            : [$channelId, 'body', $eventType, $rawBody], JSON_THROW_ON_ERROR));
+        $legacyId = $externalId !== '' ? $externalId : ($payload['id'] ?? $payload['orderId'] ?? '');
+        $legacyId = is_scalar($legacyId) && (string) $legacyId !== '' ? (string) $legacyId : hash('sha256', $rawBody);
+        $this->db->beginTransaction();
+        try {
+            // Only reuse a legacy row for the exact same event and body, already queued or processed.
+            if (mb_strlen($legacyId) <= 190) {
+                $legacy = $this->one("SELECT e.id, e.payload_json FROM webhook_events e
+                    WHERE e.organization_id = ? AND e.provider = ? AND e.external_id = ? AND e.channel_id = ?
+                    AND e.signature_valid = 1 AND e.event_type = ? AND (e.status = 'PROCESSED' OR EXISTS (
+                        SELECT 1 FROM ecommerce_sync_queue q WHERE q.organization_id = e.organization_id
+                        AND q.ecommerce_channel_id = e.channel_id AND q.operation = 'PROCESS_WEBHOOK'
+                        AND q.entity_type = 'webhook_events' AND q.entity_id = e.id))",
+                    [$this->organizationId, $channel['platform'], $legacyId, $channelId, $eventType]);
+                if ($legacy && $legacy['payload_json'] === $rawBody) {
+                    $this->db->commit();
+                    return (int) $legacy['id'];
+                }
+            }
+            try {
+                $this->db->prepare("INSERT INTO webhook_events (organization_id, channel_id, provider, event_type, external_id, signature_valid, payload_json, status, received_at)
+                    VALUES (?, ?, ?, ?, ?, 1, ?, 'RECEIVED', NOW())")
+                    ->execute([$this->organizationId, $channelId, $channel['platform'], $eventType, $delivery, $rawBody]);
+            } catch (PDOException $error) {
+                if ((int) ($error->errorInfo[1] ?? 0) !== 1062) { throw $error; }
+                $prior = $this->one('SELECT id, event_type, payload_json FROM webhook_events
+                    WHERE organization_id = ? AND provider = ? AND external_id = ? AND channel_id = ? FOR UPDATE',
+                    [$this->organizationId, $channel['platform'], $delivery, $channelId]);
+                if (!$prior || $prior['event_type'] !== $eventType || $prior['payload_json'] !== $rawBody) {
+                    throw new InvalidArgumentException('La consegna e-commerce è già registrata con dati differenti.');
+                }
+                $this->db->commit();
+                return (int) $prior['id'];
+            }
+            $id = (int) $this->db->lastInsertId();
+            $this->enqueue($channelId, 'PROCESS_WEBHOOK', 'webhook_events', $id, $payload);
+            $this->db->commit();
+            return $id;
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) { $this->db->rollBack(); }
+            throw $exception;
+        }
     }
 
     public function convertOrder(int $ecommerceOrderId): int

@@ -9,7 +9,7 @@ $conversionPath = '/documents/' . rawurlencode($type) . '/' . (int) $document['i
     <form method="post" action="<?= View::e($conversionPath . ($conversionPreviewEnabled ? '/convert-preview' : '/convert')) ?>">
         <input type="hidden" name="_token" value="<?= $token ?>">
         <div class="form-grid">
-            <label class="field"><span>Destinazione</span><select name="target_type" required><?php foreach ($conversionTargets as $target): ?>
+            <label class="field"><span id="convert-destination-label">Destinazione</span><select name="target_type" aria-labelledby="convert-destination-label" required><?php foreach ($conversionTargets as $target): ?>
                 <option value="<?= View::e($target) ?>"><?= View::e($targetSlugs[$target]['label'] ?? $target) ?></option>
             <?php endforeach; ?></select></label>
             <label class="field"><span>Data documento</span><input type="date" name="document_date" value="<?= date('Y-m-d') ?>" required></label>

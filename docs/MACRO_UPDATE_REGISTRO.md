@@ -1,6 +1,6 @@
-# Registro cumulativo permanente · consegna implementativa B5
+# Registro cumulativo permanente · consolidamento locale B6
 
-Fonte corrente da usare per il seguito. L01–L38 conservati; L39–L40 registrano le evoluzioni B5. I registri precedenti restano fotografie storiche. P0 blocca l’area applicabile, P1 va risolta prima di estendere, P2 è da deliberare. Le voci restano aperte salvo dove indicato; responsabili proposti salvo l’analisi E01–E11 affidata a Elian.
+Fonte corrente da usare per il seguito. L01–L40 conservati integralmente, con riesame B6 sotto; L41 registra il difetto di replay accertato. I registri precedenti restano fotografie storiche. P0 blocca l’area applicabile, P1 va risolta prima di estendere, P2 è da deliberare. Le voci restano aperte salvo dove indicato; responsabili proposti salvo l’analisi E01–E11 affidata a Elian.
 
 | ID | Priorità | Questione | Responsabile | Criterio di accettazione | Stato | Evidenza oggi / prossima prova |
 |---|---|---|---|---|---|---|
@@ -44,6 +44,55 @@ Fonte corrente da usare per il seguito. L01–L38 conservati; L39–L40 registra
 | L38 | P1 | Residuo banca non corrente durante riconciliazioni concorrenti | Zen QA | Due sessioni non superano l’importo; disabbinare non storna il pagamento | Risolta tecnicamente in sviluppo B4 | Due connessioni MariaDB, conflitto o rifiuto sul residuo, replay e disabbinamento. E03 e prove con volumi reali aperte. |
 | L39 | P1 | Verifica dei possibili duplicati nelle anagrafiche (O05) | Zen prodotto + QA | Identificativi coincidenti per archivio e azienda, senza scritture; nessuna fusione implicita | Implementata in sviluppo B5 | Prove HTTP su identificativi, isolamento, ruolo e interruttore locale. Fusioni e attribuzioni automatiche non implementate. |
 | L40 | P1 | Anteprima e conferma idempotente delle conversioni (O12) | Zen prodotto + QA | Nessuna scrittura in anteprima; una bozza per conferma; rifiuto piano superato e rollback completo | Implementata in sviluppo B5 | Regressioni su vendite/acquisti, numerazione, ACL, 041, replay e retry. Resta il collaudo sulla demo isolata. |
+| L41 | P1 | La stessa consegna e-commerce poteva accodare un secondo job | Zen QA | Replay identico con/senza ID consegna, preservando gli aggiornamenti distinti sullo stesso ordine e il perimetro del canale | Risolta tecnicamente in B6 | Prove HTTP con firma sintetica, retrocompatibilità replay legacy esatto, worker locale, modulo spento e nessun nuovo job su replay. Non riguarda SdI o stati incerti dei provider (L14). |
+
+### Riesame B6: evidenza raggiunta e dipendenze residue
+
+T = correzione risolta con evidenza tecnica; L = verificato solo in laboratorio; P = prova Linux/Plesk isolata ancora necessaria; R = inventario, dati, profili o servizi reali con mandato separato; E = decisione/validazione specialistica. Sigle combinate non costituiscono chiusura. Le evidenze trasversali sono nei [risultati B6](B6_EVIDENZE.md); i criteri sopra rimangono vincolanti.
+
+| ID | Esito B6 | Evidenza o prossimo stop |
+|---|---|---|
+| L01 | L/P/R | Runtime di laboratorio identificato; inventario FPM, cron e personalizzazioni per coorte non acquisito. |
+| L02 | L/E | Suite fiscale su classificazioni, snapshot ed export sintetici; attesi E01/E05/E06 aperti. |
+| L03 | L/E | Date e metadata su fixture; esito professionale E02 su periodi e rettifica aperto. |
+| L04 | L/R/E | Partitari e precedenze riprovati; fonte mista reale e attribuzioni E03 da validare. |
+| L05 | L/P/R/E | Import/rollback e adapter in isolamento; crash tra archivio/ACK/posting, profili E02/E04 reali ancora da verificare. |
+| L06 | L/E | Raffronto fiscale sintetico senza nuovo criterio per E05–E07. |
+| L07 | L/R/E | Hash e ZIP verificati; adozione/conservatore e obblighi per profilo da validare. |
+| L08 | R/E | E11 e scelte di raccordo stock/commesse restano aperte; nessuna nuova scrittura. |
+| L09 | L/P/R | Backup finale e ripristino con delta sintetico verificati; PITR, watermark e RTO/RPO reali non acquisiti. |
+| L10 | L/P/R | Ruoli e due tenant verificati via HTTP; matrice profili reali e configurazione FPM/cron da completare. |
+| L11 | L/R/E | Fixture e replay I01–I14; copertura end-to-end di ogni formato/profilo reale ed evidenze approvate restano aperte. |
+| L12 | L/P/R | Campioni HTTP con benchmark sintetico, non sostituiscono p95 e capacità della coorte. |
+| L13 | L/R | Scelte di riuso B3/B5 applicate senza dipendenze Solar; evoluzioni non selezionate restano separate. |
+| L14 | L/P/R | SMTP, webhook, retry e cron isolati; recovery di job a esito incerto e provider non provati. |
+| L15 | L/P/R | Prove Playwright per viewport, tastiera e aggiornamenti; zoom assistito, lettore di schermo e utenti reali restano aperti. |
+| L16 | E/R | Nessuna modifica alle quote per esercizi non solari; E08 per installazioni applicabili. |
+| L17 | L/P/R | Moduli locali, storico e RBAC provati; differenze con profili esistenti prima del pilota. |
+| L18 | T | Creazione/riattivazione oltre i vecchi limiti; ruolo superutente e isolamento invariati. |
+| L19 | L/P/R | Cron senza licensing e rispetto moduli; arretrati e riattivazione da verificare. |
+| L20 | R | Nessun censimento di produzione o spegnimento condiviso. |
+| L21 | L/P/R | SdI su stub, identità preservata; FPM/DNS/certificati e dipendenze live non provati. |
+| L22 | L/P/R | Archive legacy conservato; restore con delta sintetico; retention e ritorno per singolo profilo da approvare. |
+| L23 | L/P/R | Evidenze B0 conservate; diagnostico Linux/Plesk e acquisizione autorizzata mancanti. |
+| L24 | L/E/R | I14 riprodotto; criterio autorevolezza e completezza non approvato. **Stop B7 per profili IVA misti interessati.** |
+| L25 | E/R | Indicazioni preliminari E01–E11 registrate; nessuna validazione finale. |
+| L26 | T | CSV cespiti normale, righe estranee/errate e rollback audit riprovati; E08 distinta. |
+| L27 | P/R | PHP-FPM effettivo, metadati/schedulazioni e diagnostico su Plesk non acquisiti. |
+| L28 | L/P/R | Candidato, runbook e [blocchi per coorte](B6_GATE_B7.md) predisposti; firme, RTO/RPO e mandato B7 mancanti. |
+| L29 | T/L/P | Manifest, validazione, presa visione e fallback passati; restano approvazione note e smoke operativo. |
+| L30 | T | Q01–Q04 ripetuti con clock e limiti; non risolve recovery di stati incerti. |
+| L31 | T | SQL estraneo bloccato prima dei DML e storico migrazioni preservato. |
+| L32 | T | Rifiuto a pari dimensione e originali disponibili solo al profilo autorizzato. |
+| L33 | T | Gate modulo e firma nuovamente provati; replay distinto in L41. |
+| L34 | T | Stato su export e filtri conservati, CSV/PDF/XLSX e isolamento riprovati. |
+| L35 | T | Stampa e riporto superati non chiudono il giornale; E10 resta aperta. |
+| L36 | T | Fascicoli con byte verificati e alterazioni respinte; nessuna attestazione di conservazione. |
+| L37 | T | Prospetto IVA annuale bloccato non riaperto né rigenerato. |
+| L38 | T/R/E | Residuo concorrente verificato in laboratorio; abbinamenti reali e E03 aperti. |
+| L39 | T/L/P | Confronto in sola lettura, ruoli e prova browser; volumi/coorte Plesk da verificare. |
+| L40 | T/L/P | Stale/replay/retry e conversione browser; ricevuta verificata dopo restore sintetico, pilota da fare. |
+| L41 | T/R | Replay locale corretto; provider, arretrati e cutover ibridi da verificare se applicabili. |
 
 **Regole permanenti:** non riutilizzare ID; mantenere anche risolti, duplicati e non applicabili. Per la chiusura servono commit/versione, ambiente, scenario, atteso/ottenuto, evidenze riproducibili, perimetro e conferma del responsabile; accettazione dossier o decisione strategica non equivalgono a chiusura tecnica. Registrare data e approvatore della variazione di stato e il collegamento al gate del macroblocco.
 
@@ -60,3 +109,4 @@ Fonte corrente da usare per il seguito. L01–L38 conservati; L39–L40 registra
 | Consegna implementativa B3 | [Perimetro e collaudi](B3_IMPLEMENTAZIONE.md). L29 implementata, L34 corretta; L15 e L27 mantengono le prove residue. E01–E11 aperte, nessun cambio al motore contabile. |
 | Consegna tecnica B4 | [Correzioni e collaudo](B4_IMPLEMENTAZIONE.md); L35–L38 risolte in sviluppo. E01–E11 mantengono decisione e validazione distinte. Nessuna promozione in produzione. |
 | Consegna implementativa B5 | [Perimetro e prove](B5_IMPLEMENTAZIONE.md); L39–L40 implementate. Ricevute le indicazioni preliminari di Elian, senza promozione a regole fiscali. Nessun deploy. |
+| Consolidamento B6 | Riesame L01–L40 preservato, L41 aggiunta. [Evidenze](B6_EVIDENZE.md) e [procedura da approvare](B6_AGGIORNAMENTO_ARRESTO_RIPRISTINO.md). Nessun mandato B7. |

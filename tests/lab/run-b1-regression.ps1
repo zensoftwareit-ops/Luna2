@@ -4,7 +4,7 @@ if (!$IsWindows) { throw 'Use PowerShell 7 on the Windows lab host.' }
 $bin = (Resolve-Path -LiteralPath $MariaDbBin).Path
 $phpPath = (Get-Command $Php -CommandType Application).Source
 $ext = Join-Path (Split-Path $phpPath) ext
-if (Get-NetTCPConnection -LocalPort 33329,38029,38030,38032 -State Listen -ErrorAction SilentlyContinue) { throw 'A lab port is already in use.' }
+if (Get-NetTCPConnection -LocalPort 33329,38029,38030,38032,38034 -State Listen -ErrorAction SilentlyContinue) { throw 'A lab port is already in use.' }
 $nonce = [guid]::NewGuid().ToString('N').Substring(0,24)
 $temp = Join-Path ([IO.Path]::GetTempPath()) "luna-b1-$nonce"
 New-Item -ItemType Directory -Path $temp | Out-Null

@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Archive,
     [Parameter(Mandatory)][string]$MariaDbBin,
-    [string]$Php = 'php'
+    [string]$Php = 'php',
+    [string[]]$PreviousArchives = @()
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Use PowerShell 7 on the Windows lab host.' }
@@ -21,6 +22,16 @@ foreach ($file in 'vendor/autoload.php','composer.lock','.env.example','docs/PLE
 }
 if (Test-Path -LiteralPath (Join-Path $install '.env')) { throw 'The archive includes a private configuration.' }
 $expectedMigrations = @(Get-ChildItem -LiteralPath (Join-Path $install 'database/migrations') -Filter '*.sql').Count
+$priorRoots = @()
+foreach ($previous in $PreviousArchives) {
+    $prior = (Resolve-Path -LiteralPath $previous).Path
+    $folder = Join-Path $tmp ('previous-' + $priorRoots.Count)
+    Expand-Archive -LiteralPath $prior -DestinationPath $folder
+    if ((Test-Path -LiteralPath (Join-Path $folder '.env')) -or !(Test-Path -LiteralPath (Join-Path $folder 'vendor/autoload.php'))) {
+        throw 'Use an offline full baseline archive without a private .env.'
+    }
+    $priorRoots += $folder
+}
 & (Join-Path $MariaDbBin 'mariadb-install-db.exe') "--datadir=$data" --port=33328
 if ($LASTEXITCODE) { throw 'MariaDB bootstrap failed.' }
 $server = Start-Process -FilePath (Join-Path $MariaDbBin 'mariadbd.exe') -ArgumentList @('--no-defaults',"--datadir=""$data""",'--port=33328','--bind-address=127.0.0.1') -WindowStyle Hidden -PassThru
@@ -69,6 +80,10 @@ try {
     $login = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:38028/login'
     if ($login.StatusCode -ne 200 -or $login.Content -notmatch 'type="password"') { throw 'Baseline login did not render.' }
     'PASS login from complete stable archive over loopback HTTP'
+    if ($priorRoots.Count) {
+        & $phpPath @opts (Join-Path $PSScriptRoot 'b6-upgrade.php') $tmp $MariaDbBin @priorRoots
+        if ($LASTEXITCODE) { throw 'B6 populated upgrade and restore failed.' }
+    }
 } finally {
     if ($http -and !$http.HasExited) { $http.Kill(); $http.WaitForExit(5000) | Out-Null }
     if (!$server.HasExited) {

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "release_id": "luna-000004",
+  "display_version": "6.11.1",
+  "release_order": 4,
+  "published_on": "2026-12-21",
+  "entries": [
+    {"entry_id":"consolidamento","category":"improvement","title":"Aggiornamento di consolidamento","summary":"Questa versione consolida i flussi già disponibili, senza cambiare come si emettono le fatture o si calcola l’IVA. Le guide precedenti restano nell’archivio."},
+    {"entry_id":"retry-marketplace","category":"fix","title":"Le notifiche duplicate non accodano un secondo lavoro","summary":"Luna riconosce le ripetizioni della stessa consegna per il canale e-commerce. Gli aggiornamenti distinti sullo stesso ordine continuano a essere elaborati.","audience":{"module":"ecommerce","permission":"ecommerce.read"}}
+  ]
+}

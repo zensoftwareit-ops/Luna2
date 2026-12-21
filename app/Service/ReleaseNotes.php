@@ -18,6 +18,7 @@ final class ReleaseNotes
     ];
     private const AUDIENCES = [
         'anagraphics' => ['anagraphics.read'],
+        'ecommerce' => ['ecommerce.read'],
         'sales' => ['sales.read', 'sales.write', 'sales.export'],
         'purchases' => ['purchases.read', 'purchases.write', 'purchases.export'],
         'imports' => ['imports.read', 'imports.write'],

@@ -170,6 +170,7 @@ try {
     [$code] = $request("/webhooks/ecommerce/$missingKey", $anonymous, '{"id":"b2-no-key"}');
     $assert($code!==202 && (int)$db->query("SELECT COUNT(*) FROM ecommerce_sync_queue WHERE ecommerce_channel_id=$missingKey")->fetchColumn()===0,
         'B2 a channel without a webhook key never queues a request');
+    require __DIR__ . '/b6-webhook-cases.php';
 
     require __DIR__ . '/b5-http-cases.php';
 
@@ -239,6 +240,7 @@ try {
         try {
             $procBrowser = proc_open(['node', $browserRunner], [0=>['pipe','r'],1=>STDOUT,2=>STDERR], $browserPipes, null, array_replace(getenv(), [
                 'LUNA_B3_BROWSER_USER' => 'owner@example.invalid', 'LUNA_B3_BROWSER_PASSWORD' => $secret,
+                'LUNA_B6_BROWSER_ORDER' => (string) $source,
             ]), ['bypass_shell'=>true]);
             if (!is_resource($procBrowser)) { throw new RuntimeException('Unable to start browser lab runner.'); }
             fclose($browserPipes[0]);
@@ -248,6 +250,7 @@ try {
             proc_close($b2);
         }
     }
+    if (getenv('LUNA_B6_PERF') === '1') { require __DIR__ . '/b6-performance.php'; }
 } finally {
     if (isset($runtimeManifest) && is_string($runtimeManifest)) {
         file_put_contents($runtimePath, $runtimeManifest);

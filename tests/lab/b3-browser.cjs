@@ -128,6 +128,35 @@ const run = async () => {
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('[data-action-confirm][open]').count(), 0);
     }
+    if (process.env.LUNA_B6_BROWSER_ORDER) {
+      await page.goto(b3 + '/r/customers/review-duplicates');
+      await page.getByText('Scheda B5 inattiva', {exact:true}).waitFor();
+      await page.setViewportSize({width: 390, height: 844});
+      await assertReflow(page, 'B6 duplicate report at 390 px');
+      const field = page.getByRole('combobox', {name:'Confronta per'});
+      await field.focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Verifica');
+      await field.selectOption('tax_code');
+      await page.getByRole('button', {name:'Verifica',exact:true}).click();
+      await page.getByRole('heading', {name:/Codice fiscale: LABCF1/}).waitFor();
+      assert.equal(await page.getByText('Scheda B5 inattiva',{exact:true}).count(), 0);
+      await page.setViewportSize({width: 1440, height: 900});
+      const orderPath = '/documents/orders/' + process.env.LUNA_B6_BROWSER_ORDER;
+      const sourceResponse = await page.goto(b3 + orderPath);
+      assert.equal(sourceResponse.status(), 200);
+      await page.getByRole('combobox', {name:'Destinazione',exact:true}).selectOption('DDT', {timeout: 7500});
+      await page.getByLabel('Quantità da convertire, riga 1').fill('1');
+      await page.getByRole('button', {name:'Rivedi conversione'}).click();
+      await page.waitForURL(/\/convert-preview$/);
+      await page.getByRole('heading', {name:'Rivedi conversione'}).waitFor();
+      await page.setViewportSize({width: 390, height: 844});
+      await assertReflow(page, 'B6 conversion preview at 390 px');
+      await page.getByRole('button', {name:'Conferma e crea bozza'}).click();
+      await page.waitForURL(/\/documents\/ddt\/\d+$/);
+      await page.getByRole('heading', {name:'Catena documentale'}).waitFor();
+      console.log('PASS B6 Playwright: duplicate report via keyboard and mobile; sales order to linked draft');
+    }
     await context.close();
     const fresh = await open(b3);
     await fresh.page.locator(releaseDialog).waitFor();
