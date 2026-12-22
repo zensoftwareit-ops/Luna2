@@ -75,7 +75,6 @@ $lipeMove('RC-INT', 100, 22, 22, 0, ['document_id' => $lipeOriginal, 'register_t
 $lipeMove('D100', 100, 22, 0, 22, ['document_fiscal_type' => 'TD04']);
 $lipeMove('DIFF', 80, 17.60, 0, 17.60, ['collectability' => 'DEFERRED']);
 $lipeMove('ATT', 2000, 440, 440, 0, ['register_type' => 'SALES', 'source_type' => 'DATEV_PDF']);
-$lipeMove('ATT', 2000, 440, 440, 0, ['register_type' => 'SALES', 'source_type' => 'DOCUMENT']);
 $lipeMove('SPLIT', 100, 22, 0, 0, ['register_type' => 'SALES', 'collectability' => 'SPLIT']);
 $lipeMove('IGNOTO', .01, 0, 0, 0);
 $lipeMove('IGNOTO', 9000, 0, 0, 0, ['organization_id' => $lipeOther]);
@@ -573,9 +572,13 @@ $out = $evidenceBase;
 if (!is_dir($out)) { mkdir($out, 0750, true); }
 $prints = new OfficialPrintService($db, $org, $user, $out);
 require __DIR__ . '/lab/b4-fiscal-cases.php';
+require __DIR__ . '/lab/b61-accounting-cases.php';
 $ids = [];
 foreach (array_keys(OfficialPrintService::types()) as $type) {
-    $id = $prints->generate($type, '2026-01-01', '2026-12-31', 'Test automatico MariaDB');
+    // Febbraio contiene la fixture con fonti sovrapposte; il percorso positivo
+    // di stampa e fascicolo usa la liquidazione indipendente di gennaio.
+    $to = $type === 'VAT_LIQUIDATION' ? '2026-01-31' : '2026-12-31';
+    $id = $prints->generate($type, '2026-01-01', $to, 'Test automatico MariaDB');
     [$path, $run] = $prints->file($id);
     $assert(filesize($path) > 1000 && $run['page_count'] > 0, 'PDF generated ' . $type);
     $snapshot = json_decode($run['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);

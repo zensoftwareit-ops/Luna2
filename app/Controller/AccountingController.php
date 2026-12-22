@@ -12,6 +12,7 @@ use Luna\Service\LedgerReportService;
 use Luna\Service\TabularExportService;
 use Luna\Service\TrialBalanceService;
 use Luna\Service\VatService;
+use Luna\Service\VatSourceOverlap;
 use RuntimeException;
 
 final class AccountingController extends BaseController
@@ -683,7 +684,8 @@ final class AccountingController extends BaseController
         );
         $statement->execute([(int) $id, Auth::organizationId()]);
         $details = $statement->fetchAll();
-        $this->view->render('accounting/vat-settlement', compact('settlement', 'details') + ['title' => 'Liquidazione IVA']);
+        $sourceReview = (new VatSourceOverlap($this->db, Auth::organizationId()))->settlementNeedsReview($settlement);
+        $this->view->render('accounting/vat-settlement', compact('settlement', 'details', 'sourceReview') + ['title' => 'Liquidazione IVA']);
     }
 
     public function exportVatSettlement(string $id, string $format): never
@@ -703,6 +705,7 @@ final class AccountingController extends BaseController
         );
         $statement->execute([(int) $id, Auth::organizationId()]);
         $rows = $statement->fetchAll();
+        $settlement['source_review_required'] = (new VatSourceOverlap($this->db, Auth::organizationId()))->settlementNeedsReview($settlement);
         if (strtolower($format) === 'pdf') {
             $this->exporter()->streamVatSettlementPdf($settlement, $rows, 'liquidazione-iva-' . $settlement['period_year'] . '-' . $settlement['period_number']);
         }
@@ -714,6 +717,9 @@ final class AccountingController extends BaseController
             'previous_credit' => $settlement['previous_credit'], 'interest_amount' => $settlement['interest_amount'],
             'balance' => $settlement['balance'],
         ];
+        if ($settlement['source_review_required']) {
+            $rows[] = ['register_type' => 'FONTI DA VERIFICARE', 'vat_description' => VatSourceOverlap::WARNING];
+        }
         $this->exporter()->stream($format, 'Liquidazione IVA', [
             ['key' => 'register_type', 'label' => 'Registro'],
             ['key' => 'vat_code', 'label' => 'Codice IVA'],

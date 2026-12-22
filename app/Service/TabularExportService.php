@@ -314,7 +314,8 @@ final class TabularExportService
         $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $money = static fn (mixed $value): string => number_format((float) $value, 2, ',', '.') . ' €';
         $balance = (float) $settlement['balance'];
-        $resultLabel = $balance > .005 ? 'IVA DA VERSARE' : ($balance < -.005 ? 'CREDITO IVA DA RIPORTARE' : 'LIQUIDAZIONE A ZERO');
+        $sourceReview = !empty($settlement['source_review_required']) || ($settlement['source_reconciliation_mode'] ?? 'STANDARD') === 'DATEV_PRIORITY';
+        $resultLabel = $sourceReview ? 'SALDO DA VERIFICARE' : ($balance > .005 ? 'IVA DA VERSARE' : ($balance < -.005 ? 'CREDITO IVA DA RIPORTARE' : 'LIQUIDAZIONE A ZERO'));
         $company = implode(' · ', array_filter([
             $this->company['business_name'] ?? 'Luna2',
             !empty($this->company['vat_number']) ? 'P.IVA ' . $this->company['vat_number'] : '',
@@ -353,8 +354,8 @@ final class TabularExportService
         }
         $tables .= '<section><h2>RIEPILOGO OPERAZIONI</h2><table><thead><tr><th>Operazioni</th><th>Imponibile</th><th>Imposta</th><th>Esigibile / detraibile</th><th>Indetraibile</th></tr></thead><tbody><tr><td><b>TOTALI OPERAZIONI ATTIVE</b></td><td class="num">' . $money($operationTotals['ACTIVE']['taxable']) . '</td><td class="num">' . $money($operationTotals['ACTIVE']['debit']) . '</td><td class="num">' . $money($settlement['vat_debit']) . '</td><td class="num">' . $money(0) . '</td></tr><tr><td><b>TOTALI OPERAZIONI PASSIVE</b></td><td class="num">' . $money($operationTotals['PASSIVE']['taxable']) . '</td><td class="num">' . $money($operationTotals['PASSIVE']['credit']) . '</td><td class="num">' . $money($operationTotals['PASSIVE']['effective']) . '</td><td class="num">' . $money($operationTotals['PASSIVE']['non_deductible']) . '</td></tr></tbody></table></section>';
         $period = ((string) $settlement['period_type'] === 'MONTHLY' ? 'Mese ' : 'Trimestre ') . $settlement['period_number'] . ' / ' . $settlement['period_year'];
-        $reconciliation = (($settlement['source_reconciliation_mode'] ?? 'STANDARD') === 'DATEV_PRIORITY')
-            ? '<p class="reconciliation"><b>Riconciliazione fonti:</b> registro DATEV prioritario; ' . (int) ($settlement['excluded_document_rows'] ?? 0) . ' righe XML escluse dal secondo conteggio (IVA acquisti lorda ' . $money($settlement['excluded_document_purchase_vat'] ?? 0) . ', IVA detraibile ' . $money($settlement['excluded_document_vat_credit'] ?? 0) . ', IVA a debito ' . $money($settlement['excluded_document_vat_debit'] ?? 0) . ').</p>'
+        $reconciliation = $sourceReview
+            ? '<p class="reconciliation"><b>' . $escape(VatSourceOverlap::WARNING) . '</b> Righe native escluse nel calcolo salvato: ' . (int) ($settlement['excluded_document_rows'] ?? 0) . ' (IVA acquisti lorda ' . $money($settlement['excluded_document_purchase_vat'] ?? 0) . ', IVA detraibile ' . $money($settlement['excluded_document_vat_credit'] ?? 0) . ', IVA a debito ' . $money($settlement['excluded_document_vat_debit'] ?? 0) . ').</p>'
             : '';
         $status = match ((string) ($settlement['status'] ?? '')) {
             'PAID' => 'Pagata', 'SUBMITTED' => 'Definitiva', 'CALCULATED' => 'Calcolata', default => 'Bozza',
@@ -893,7 +894,7 @@ final class TabularExportService
             'DRAFT' => 'Bozza', 'REVIEWED' => 'Revisionato', 'LOCKED' => 'Bloccato', 'EXPORTED' => 'Esportato',
             'CALCULATED' => 'Calcolata', 'SUBMITTED' => 'Presentata', 'PAID' => 'Pagata', 'OVERDUE' => 'Scaduta',
             'AUTO' => 'Automatico', 'MANUAL' => 'Manuale',
-            'DATEV_PRIORITY' => 'Registro DATEV', 'STANDARD' => 'Documenti contabili',
+            'DATEV_PRIORITY' => 'Precedenza DATEV · fonti da verificare', 'STANDARD' => 'Documenti contabili',
             default => $value === '' ? '—' : $value,
         };
     }

@@ -6,6 +6,7 @@ namespace Luna\Service;
 
 use InvalidArgumentException;
 use PDO;
+use PDOException;
 use RuntimeException;
 use Throwable;
 
@@ -31,21 +32,39 @@ final class VatComplianceService
             || !in_array($type, $types, true) || $description === '' || ($debit == 0.0 && $credit == 0.0)) {
             throw new InvalidArgumentException('Rettifica IVA non valida.');
         }
-        $status = isset($data['approved']) ? 'APPROVED' : 'DRAFT';
-        $statement = $this->db->prepare(
-            'INSERT INTO vat_adjustments
-             (organization_id, fiscal_year, period_month, adjustment_type, description, vat_debit_delta,
-              vat_credit_delta, status, created_by, approved_by, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())'
-        );
-        $statement->execute([
-            $this->organizationId, $year, $month, $type, $description, $debit, $credit, $status,
-            $this->userId, $status === 'APPROVED' ? $this->userId : null,
-        ]);
-        if ($month !== null && $status === 'APPROVED') {
-            (new VatService($this->db, $this->organizationId, $this->userId))->invalidateForDate(sprintf('%04d-%02d-01', $year, $month));
+        $status = in_array($data['approved'] ?? null, [true, 1, '1', 'on'], true) ? 'APPROVED' : 'DRAFT';
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
         }
-        return (int) $this->db->lastInsertId();
+        try {
+            if ($month !== null && $status === 'APPROVED') {
+                (new VatService($this->db, $this->organizationId, $this->userId))->invalidateForDate(sprintf('%04d-%02d-01', $year, $month));
+            }
+            $statement = $this->db->prepare(
+                'INSERT INTO vat_adjustments
+                 (organization_id, fiscal_year, period_month, adjustment_type, description, vat_debit_delta,
+                  vat_credit_delta, status, created_by, approved_by, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())'
+            );
+            $statement->execute([
+                $this->organizationId, $year, $month, $type, $description, $debit, $credit, $status,
+                $this->userId, $status === 'APPROVED' ? $this->userId : null,
+            ]);
+            $id = (int) $this->db->lastInsertId();
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
+            return $id;
+        } catch (Throwable $exception) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            if ($exception instanceof PDOException && (int) ($exception->errorInfo[1] ?? 0) === 1020) {
+                throw new RuntimeException('Il periodo IVA è cambiato durante il salvataggio. Ricarica la pagina e ricontrolla lo stato prima di riprovare.', 0, $exception);
+            }
+            throw $exception;
+        }
     }
 
     public function generateLipe(int $year, int $quarter): int
@@ -95,6 +114,10 @@ final class VatComplianceService
         $settlements->execute([$this->organizationId, $year, $monthFrom, $monthTo, $quarter]);
         $settlementRows = $settlements->fetchAll();
         $errors = [];
+        $overlap = (new VatSourceOverlap($this->db, $this->organizationId))->periods($year, $monthFrom, $monthTo);
+        if ($overlap !== []) {
+            $errors[] = VatSourceOverlap::WARNING;
+        }
         $articleDetails = [];
         foreach ($months as $month => &$summary) {
             array_push($articleDetails, ...$summary['article_details']);
@@ -130,6 +153,7 @@ final class VatComplianceService
             'article_detail_version' => 1,
             'article_details' => $articleDetails,
             'settlements' => $settlementRows,
+            'source_overlap' => $overlap,
             'generated_at' => date(DATE_ATOM),
             'warning' => 'Prospetto di raccordo da validare con il software di controllo dell’Agenzia delle Entrate prima di ogni invio.',
         ];
@@ -254,6 +278,10 @@ final class VatComplianceService
         $priorCredit = $settlementRows ? (float) ($settlementRows[0]['previous_credit'] ?? 0) : 0.0;
         $final = round($vatDebit + $adjustDebit - $vatCredit - $adjustCredit - $priorCredit - $payments, 2);
         $errors = [];
+        $overlap = (new VatSourceOverlap($this->db, $this->organizationId))->periods($year, 1, 12);
+        if ($overlap !== []) {
+            $errors[] = VatSourceOverlap::WARNING;
+        }
         if ($settlementRows === []) {
             $errors[] = 'Nessuna liquidazione IVA disponibile per l’esercizio.';
         }
@@ -264,6 +292,7 @@ final class VatComplianceService
             'artifact' => 'VAT_ANNUAL_RECONCILIATION_DRAFT', 'transmittable' => false,
             'schema_version' => $settings['vat_return_schema_version'], 'settlements' => $settlementRows,
             'cash_vat' => $cashTotals,
+            'source_overlap' => $overlap,
             'capital_goods' => ['taxable' => (float) $totals['capital_goods_taxable'], 'vat' => (float) $totals['capital_goods_vat']],
             'generated_at' => date(DATE_ATOM),
             'warning' => 'Prospetto di raccordo, non file telematico IVA.',
@@ -300,8 +329,8 @@ final class VatComplianceService
         }
         $this->db->beginTransaction();
         try {
-            $detail = $table === 'lipe_communications' ? ', payload_json' : '';
-            $check = $this->db->prepare("SELECT status, validation_json{$detail} FROM `{$table}` WHERE id = ? AND organization_id = ? FOR UPDATE");
+            $detail = $table === 'lipe_communications' ? ', payload_json, quarter_number' : '';
+            $check = $this->db->prepare("SELECT status, validation_json, fiscal_year{$detail} FROM `{$table}` WHERE id = ? AND organization_id = ? FOR UPDATE");
             $check->execute([$id, $this->organizationId]);
             $snapshot = $check->fetch();
             if (!$snapshot || in_array($snapshot['status'], ['LOCKED','EXPORTED'], true)) {
@@ -309,6 +338,11 @@ final class VatComplianceService
             }
             $reviewed = in_array($status, ['REVIEWED','LOCKED'], true);
             if ($reviewed) {
+                $last = isset($snapshot['quarter_number']) ? (int) $snapshot['quarter_number'] * 3 : 12;
+                $first = isset($snapshot['quarter_number']) ? $last - 2 : 1;
+                if ((new VatSourceOverlap($this->db, $this->organizationId))->periods((int) $snapshot['fiscal_year'], $first, $last) !== []) {
+                    throw new RuntimeException(VatSourceOverlap::WARNING);
+                }
                 $validation = json_decode((string) ($snapshot['validation_json'] ?? ''), true);
                 if ($table === 'lipe_communications' && empty(json_decode((string) ($snapshot['payload_json'] ?? ''), true)['article_detail_version'])) {
                     throw new RuntimeException('Prospetto storico senza classificazione per articolo: non è verificato con i nuovi criteri.');

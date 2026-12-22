@@ -33,7 +33,7 @@ final class LipeArticleSummary
                     || (!empty($movement['paired_purchase']) && ($movement['operation_type'] ?? '') === 'REVERSE_CHARGE'));
             if (!empty($movement['shadowed'])) {
                 $treatment = 'EXCLUDE';
-                $reason = 'Fonte DATEV autorevole: movimento da documento non sommato di nuovo';
+                $reason = 'Precedenza DATEV: movimento nativo escluso; completezza e duplicati da verificare';
             } elseif (!empty($movement['lipe_excluded'])) {
                 $treatment = 'EXCLUDE';
                 $reason = 'Movimento già escluso fiscalmente in origine';

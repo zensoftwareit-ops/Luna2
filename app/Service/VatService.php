@@ -374,9 +374,8 @@ final class VatService
         // dell'estrattore DATEV, che azzeravano erroneamente l'IVA detraibile negativa.
         $this->repairImportedCreditNotes($year, $monthFrom, $monthTo);
 
-        // Un registro analitico DATEV importato è la fonte fiscale autorevole per il mese e il
-        // tipo di registro che copre. Gli XML restano consultabili, ma i relativi movimenti
-        // DOCUMENT non devono essere sommati una seconda volta nella liquidazione.
+        // Conserva il calcolo precedente come anteprima; la precedenza tecnica
+        // per mese/registro non dimostra né completezza né duplicazione (L24).
         $reconciliation = $this->sourceReconciliation($year, $monthFrom, $monthTo);
 
         $summary = $this->db->prepare(
@@ -564,6 +563,37 @@ final class VatService
                 throw new InvalidArgumentException('Indicare il riferimento del versamento F24 (massimo 190 caratteri).');
             }
         }
+        $ownTransaction = !$this->db->inTransaction();
+        if ($ownTransaction) {
+            $this->db->beginTransaction();
+        }
+        try {
+            $this->writeSettlementStatus($settlementId, $status, $paymentDate, $paymentReference);
+            if ($ownTransaction) {
+                $this->db->commit();
+            }
+        } catch (Throwable $exception) {
+            if ($ownTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private function writeSettlementStatus(int $settlementId, string $status, ?string $paymentDate, ?string $paymentReference): void
+    {
+        $check = $this->db->prepare('SELECT status, period_type, period_year, period_number, source_reconciliation_mode
+            FROM vat_settlements WHERE id = ? AND organization_id = ? FOR UPDATE');
+        $check->execute([$settlementId, $this->organizationId]);
+        $current = $check->fetch();
+        if (!$current || $current['status'] === 'DRAFT') {
+            throw new InvalidArgumentException('Liquidazione non trovata o non calcolata.');
+        }
+        if (in_array($status, ['SUBMITTED', 'PAID'], true)
+            && !in_array($current['status'], ['SUBMITTED', 'PAID'], true)
+            && (new VatSourceOverlap($this->db, $this->organizationId))->settlementNeedsReview($current)) {
+            throw new InvalidArgumentException(VatSourceOverlap::WARNING . ' La liquidazione non può diventare definitiva.');
+        }
         $statement = $this->db->prepare(
             "UPDATE vat_settlements SET status = ?, payment_date = ?, payment_reference = ?, updated_by = ?, updated_at = NOW()
              WHERE id = ? AND organization_id = ? AND status <> 'DRAFT'"
@@ -600,43 +630,67 @@ final class VatService
     public function invalidateForDate(string $date): void
     {
         $value = $this->isoDate($date);
-        $this->assertPeriodOpen((int) $value->format('Y'), (int) $value->format('n'));
-        $this->invalidateCalculatedPeriods((int) $value->format('Y'), (int) $value->format('n'));
+        $this->invalidateCalculatedPeriods((int) $value->format('Y'), (int) $value->format('n'), true);
     }
 
-    private function assertPeriodOpen(int $year, int $month): void
+    private function assertPeriodOpen(int $year, int $month, bool $locking = false): void
     {
         $date = sprintf('%04d-%02d-01', $year, $month);
+        $suffix = $locking ? ' FOR UPDATE' : '';
         $lock = $this->db->prepare(
-            "SELECT COUNT(*) FROM accounting_period_locks
+            "SELECT id FROM accounting_period_locks
              WHERE organization_id = ? AND scope IN ('VAT','ACCOUNTING') AND unlocked_at IS NULL
-               AND ? BETWEEN starts_on AND ends_on"
+               AND ? BETWEEN starts_on AND ends_on ORDER BY id LIMIT 1{$suffix}"
         );
         $lock->execute([$this->organizationId, $date]);
-        if ((int) $lock->fetchColumn() > 0) {
+        if ($lock->fetchColumn() !== false) {
             throw new RuntimeException('Il periodo IVA Ã¨ bloccato da una chiusura contabile o fiscale.');
         }
         $quarter = (int) ceil($month / 3);
         $statement = $this->db->prepare(
-            "SELECT COUNT(*) FROM vat_settlements
+            "SELECT id FROM vat_settlements
              WHERE organization_id = ? AND period_year = ? AND status IN ('SUBMITTED','PAID')
                AND ((period_type = 'MONTHLY' AND period_number = ?)
-                 OR (period_type = 'QUARTERLY' AND period_number = ?))"
+                 OR (period_type = 'QUARTERLY' AND period_number = ?))
+             ORDER BY id LIMIT 1{$suffix}"
         );
         $statement->execute([$this->organizationId, $year, $month, $quarter]);
-        if ((int) $statement->fetchColumn() > 0) {
+        if ($statement->fetchColumn() !== false) {
             throw new RuntimeException('Il periodo IVA è definitivo: riapri la liquidazione prima di modificare i movimenti.');
         }
     }
 
-    private function invalidateCalculatedPeriods(int $year, int $month): void
+    private function invalidateCalculatedPeriods(int $year, int $month, bool $requireOpen = false): void
+    {
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
+        }
+        try {
+            if ($requireOpen) {
+                $this->assertPeriodOpen($year, $month, true);
+            }
+            $this->invalidateLockedCalculatedPeriods($year, $month);
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
+        } catch (Throwable $exception) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $exception;
+        }
+    }
+
+    private function invalidateLockedCalculatedPeriods(int $year, int $month): void
     {
         $quarter = (int) ceil($month / 3);
         $statement = $this->db->prepare(
             "SELECT id FROM vat_settlements
              WHERE organization_id = ? AND period_year = ? AND status = 'CALCULATED'
                AND ((period_type = 'MONTHLY' AND period_number = ?)
-                 OR (period_type = 'QUARTERLY' AND period_number = ?))"
+                 OR (period_type = 'QUARTERLY' AND period_number = ?))
+             ORDER BY id FOR UPDATE"
         );
         $statement->execute([$this->organizationId, $year, $month, $quarter]);
         $ids = array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
@@ -779,8 +833,9 @@ final class VatService
         $statement->execute([$this->organizationId, $year, $monthFrom, $monthTo]);
         $row = $statement->fetch() ?: [];
         $count = (int) ($row['excluded_rows'] ?? 0);
+        $overlap = $count > 0 || (new VatSourceOverlap($this->db, $this->organizationId))->periods($year, $monthFrom, $monthTo) !== [];
         return [
-            'mode' => $count > 0 ? 'DATEV_PRIORITY' : 'STANDARD',
+            'mode' => $overlap ? 'DATEV_PRIORITY' : 'STANDARD',
             'rows' => $count,
             'vat_debit' => round((float) ($row['vat_debit'] ?? 0), 2),
             'vat_credit' => round((float) ($row['vat_credit'] ?? 0), 2),

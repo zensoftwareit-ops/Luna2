@@ -191,10 +191,40 @@ final class OfficialPrintService
         }
     }
 
+    private function assertVatLiquidationSources(array $print): void
+    {
+        if ($print['print_type'] !== 'VAT_LIQUIDATION') {
+            return;
+        }
+        // Check the live period even if an import has meanwhile invalidated
+        // the settlement, so it no longer appears in the printable dataset.
+        $from = new DateTimeImmutable($print['period_start']);
+        $to = new DateTimeImmutable($print['period_end']);
+        $firstYear = (int) $from->format('Y');
+        $lastYear = (int) $to->format('Y');
+        $overlap = new VatSourceOverlap($this->db, $this->organizationId);
+        for ($year = $firstYear; $year <= $lastYear; $year++) {
+            $first = $year === $firstYear ? (int) $from->format('n') : 1;
+            $last = $year === $lastYear ? (int) $to->format('n') : 12;
+            if ($overlap->periods($year, $first, $last) !== []) {
+                throw new InvalidArgumentException(VatSourceOverlap::WARNING);
+            }
+        }
+        $this->issues = [];
+        $journalIds = [];
+        $this->dataset('VAT_LIQUIDATION', $print['period_start'], $print['period_end'], $journalIds);
+        foreach ($this->issues as $issue) {
+            if (str_contains($issue, VatSourceOverlap::WARNING)) {
+                throw new InvalidArgumentException($issue);
+            }
+        }
+    }
+
     public function validate(int $id, string $reference): void
     {
         [, $row] = $this->file($id);
         $snapshot = $this->snapshot($row);
+        $this->assertVatLiquidationSources($row);
         if (!empty($snapshot['issues'])) {
             throw new InvalidArgumentException('Correggere i dati e rigenerare la stampa: ' . implode('; ', array_slice($snapshot['issues'], 0, 6)));
         }
@@ -219,6 +249,7 @@ final class OfficialPrintService
         try {
             [, $row] = $this->file($id, true);
             $snapshot = $this->snapshot($row);
+            $this->assertVatLiquidationSources($row);
             $journalIds = [];
             if ((string) $row['print_type'] === 'JOURNAL') {
                 $this->issues = [];
@@ -446,6 +477,7 @@ final class OfficialPrintService
                  FROM vat_settlement_details d
                  WHERE d.organization_id = ? AND d.settlement_id = ? ORDER BY d.register_type, d.vat_code, d.vat_rate, d.vat_nature"
             );
+            $sourceOverlap = new VatSourceOverlap($this->db, $this->organizationId);
             foreach ($settlements->fetchAll() as $settlement) {
                 [$periodStart, $periodEnd] = $this->settlementPeriod($settlement);
                 if ($periodEnd < $from || $periodStart > $to) {
@@ -456,6 +488,9 @@ final class OfficialPrintService
                 }
                 $periodLabel = ($settlement['period_type'] === 'MONTHLY' ? 'M' : 'T')
                     . $settlement['period_number'] . '/' . $settlement['period_year'];
+                if ($sourceOverlap->settlementNeedsReview($settlement)) {
+                    $this->issues[] = $periodLabel . ': ' . VatSourceOverlap::WARNING;
+                }
                 $details->execute([$this->organizationId, $settlement['id']]);
                 $detailRows = $details->fetchAll(PDO::FETCH_NUM);
                 foreach ($detailRows as $detail) {
