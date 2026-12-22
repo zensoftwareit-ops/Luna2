@@ -72,7 +72,9 @@ $request = static function (string $path, string &$cookie, array|string|null $fo
     $headers = $cookie === '' ? '' : "Cookie: {$cookie}\r\n";
     if ($form !== null) {
         $type = is_array($form) ? 'application/x-www-form-urlencoded' : 'application/json';
-        $headers .= "Content-Type: $type\r\n";
+        if (stripos($extraHeaders, 'Content-Type:') === false) {
+            $headers .= "Content-Type: $type\r\n";
+        }
     }
     $context = stream_context_create(['http'=>[
         'method'=>$form === null ? 'GET' : 'POST','header'=>$headers . $extraHeaders,'content'=>is_array($form) ? http_build_query($form) : ($form ?? ''),
@@ -251,6 +253,7 @@ try {
         }
     }
     if (getenv('LUNA_B6_PERF') === '1') { require __DIR__ . '/b6-performance.php'; }
+    require __DIR__ . '/b62-vehicles-http.php';
 } finally {
     if (isset($runtimeManifest) && is_string($runtimeManifest)) {
         file_put_contents($runtimePath, $runtimeManifest);

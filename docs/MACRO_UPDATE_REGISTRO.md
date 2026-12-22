@@ -1,6 +1,6 @@
-# Registro cumulativo permanente · consolidamento locale B6
+# Registro cumulativo permanente · B6.1 e B6.2
 
-Fonte corrente da usare per il seguito. L01–L40 conservati integralmente, con riesame B6 sotto; L41 registra il difetto di replay accertato. I registri precedenti restano fotografie storiche. P0 blocca l’area applicabile, P1 va risolta prima di estendere, P2 è da deliberare. Le voci restano aperte salvo dove indicato; responsabili proposti salvo l’analisi E01–E11 affidata a Elian.
+Fonte corrente. L01–L41 restano tracciate con il riesame B6; L42 copre Veicoli e la transizione del Noleggio. I registri precedenti restano fotografie storiche. P0 blocca l’area applicabile, P1 va risolta prima di estendere, P2 è da deliberare. Le voci restano aperte salvo dove indicato; responsabili proposti salvo l’analisi E01–E11 affidata a Elian.
 
 | ID | Priorità | Questione | Responsabile | Criterio di accettazione | Stato | Evidenza oggi / prossima prova |
 |---|---|---|---|---|---|---|
@@ -45,6 +45,7 @@ Fonte corrente da usare per il seguito. L01–L40 conservati integralmente, con 
 | L39 | P1 | Verifica dei possibili duplicati nelle anagrafiche (O05) | Zen prodotto + QA | Identificativi coincidenti per archivio e azienda, senza scritture; nessuna fusione implicita | Implementata in sviluppo B5 | Prove HTTP su identificativi, isolamento, ruolo e interruttore locale. Fusioni e attribuzioni automatiche non implementate. |
 | L40 | P1 | Anteprima e conferma idempotente delle conversioni (O12) | Zen prodotto + QA | Nessuna scrittura in anteprima; una bozza per conferma; rifiuto piano superato e rollback completo | Implementata in sviluppo B5 | Regressioni su vendite/acquisti, numerazione, ACL, 041, replay e retry. Resta il collaudo sulla demo isolata. |
 | L41 | P1 | La stessa consegna e-commerce poteva accodare un secondo job | Zen QA | Replay identico con/senza ID consegna, preservando gli aggiornamenti distinti sullo stesso ordine e il perimetro del canale | Risolta tecnicamente in B6 | Prove HTTP con firma sintetica, retrocompatibilità replay legacy esatto, worker locale, modulo spento e nessun nuovo job su replay. Non riguarda SdI o stati incerti dei provider (L14). |
+| L42 | P1 | Compatibilità di Veicoli con Noleggio e collaudo operativo | Zen QA + Ops | Migrazione additiva senza alterare contratti/storico; attivazioni indipendenti; upload/download, revisione OCR, scadenze e ripristino isolati | Implementata in sviluppo B6.2; Plesk aperto | [Regressione HTTP](../tests/lab/b62-vehicles-http.php), [upgrade e restore](../tests/lab/b6-upgrade.php), [guida pratica](B62_GUIDA_VEICOLI.md). Integrazione Daria opzionale futura, non inclusa. |
 
 ### Riesame B6: evidenza raggiunta e dipendenze residue
 
@@ -114,3 +115,8 @@ T = correzione risolta con evidenza tecnica; L = verificato solo in laboratorio;
 | B6.1 consolidamento contabile | Checkpoint B6 `e5dee69` conservato; collaudo operativo Plesk rinviato a dopo il consolidamento contabile e B6.2. L02/L24: anteprima invariata ma fonti sovrapposte segnalate; blocco di nuove finalizzazioni della liquidazione e degli stati di validazione/blocco per LIPE, annuale e stampa ufficiale della liquidazione. L03–L05/E02–E04, E11: regressioni su date originali, residui, conti distinti anche con mapping mancante, giacenza e replay. L06/E05: approvazione esplicita, controllo del periodo corrente e invalidazione atomica. L07/E10: stampa non bloccabile con sovrapposizione rilevata dopo la validazione; nessuna attestazione di conservazione. [Decisioni residue E01–E11](B61_DECISIONI_ELIAN.md); L24 ed E01–E11 non chiuse. Nessuna migrazione o intervento produttivo. |
 
 Evidenze B6.1: [casi sintetici mirati](../tests/lab/b61-accounting-cases.php), 634 asserzioni nella suite fiscale PHP/MariaDB, suite generale e regressione isolata B1–B6 (migrazioni, ripristino, HTTP, DATEV e stub) superate. Nessun esito Plesk né validazione fiscale. Le questioni senza un atteso approvato non sono marcate come risolte.
+
+| Revisione successiva | Evidenza e residui |
+|---|---|
+| Chiusura tecnica B6.1 | [Schede E01–E11 aggiornate](B61_DECISIONI_ELIAN.md). Nessun riporto automatico di credito provvisorio con fonti sovrapposte (L24); ricezione nota successiva al mese della detrazione immediata impedisce un nuovo definitivo o riporto (L03); sottoconti non attribuiti esposti e righe definitive/chiuse protette (L04/L07). Restano le sole decisioni fiscali, di profilo e sui documenti rappresentativi dichiarate nelle schede. L24/E01 resta bloccante. |
+| B6.2 Veicoli | Modulo autonomo, Noleggio subordinato nel menu ma attivabile indipendentemente. Migrazione 042 solo additiva senza backfill; documenti e revisioni conservati nel DB con isolamento e controllo di integrità. Nessuna AI integrata, nessun invio o contabilizzazione automatica. Collaudo Linux/Plesk ancora da eseguire; nessun mandato B7. |

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "release_id": "luna-000005",
+  "display_version": "6.12.0",
+  "release_order": 5,
+  "published_on": "2026-12-22",
+  "entries": [
+    {"entry_id":"veicoli","category":"feature","title":"Documenti e manutenzioni in una scheda veicolo","summary":"Targhe, allegati e attività sono consultabili nello stesso posto. Puoi correggere e confermare dati da OCR esterno; nessuna estrazione o modifica automatica.","audience":{"module":"vehicles","permission":"vehicles.read"},"links":[{"kind":"feature","target":"vehicles","label":"Apri Veicoli"}]},
+    {"entry_id":"fonti-iva","category":"fix","title":"Un credito IVA da verificare non passa al periodo successivo","summary":"Se il credito provvisorio deriva da fonti native e DATEV sovrapposte, Luna avvisa e sospende il riporto automatico.","audience":{"module":"accounting","permission":"accounting.read"}}
+  ]
+}

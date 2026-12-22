@@ -113,9 +113,16 @@ return [
         'required_tables' => ['ecommerce_channels', 'ecommerce_orders', 'ecommerce_order_lines', 'ecommerce_sync_queue'],
         'default' => false,
     ],
+    'vehicles' => [
+        'label' => 'Veicoli',
+        'description' => 'Anagrafica, documenti, revisione OCR, scadenze e manutenzioni.',
+        'icon' => 'car',
+        'required_tables' => ['vehicles', 'vehicle_documents', 'vehicle_ocr_reviews', 'vehicle_tasks', 'vehicle_rental_links'],
+        'default' => false,
+    ],
     'rental' => [
         'label' => 'Noleggio',
-        'description' => 'Contratti, scadenze e ticket di assistenza.',
+        'description' => 'Sottomodulo operativo di Veicoli: contratti e ticket. Attivazione indipendente per compatibilità.',
         'icon' => 'car',
         'required_tables' => ['rental_contracts', 'rental_tickets', 'rental_deadlines', 'rental_meter_readings', 'rental_ticket_events'],
         'default' => false,

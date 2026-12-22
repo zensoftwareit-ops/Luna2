@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Luna\Service\DocumentWorkflowService;
 use Luna\Service\RecoveryCheckpoint;
+use Luna\Service\VehicleService;
 
 if (PHP_SAPI !== 'cli' || $argc < 4 || !preg_match('/\Aluna-stable-verify-[a-f0-9]{32}\z/', basename($argv[1]))) { exit(2); }
 [$script, $temp, $bin] = $argv;
@@ -70,6 +71,17 @@ foreach (array_slice($argv,3) as $index => $prior) {
     $sourceHeader = $db->query("SELECT * FROM documents WHERE id=$source")->fetch();
     $roles = $db->query("SELECT id, organization_id, role, active FROM users WHERE id=$owner")->fetch();
     $modules = $db->query("SELECT module_key,enabled FROM module_settings WHERE organization_id=$org ORDER BY module_key")->fetchAll();
+    $db->exec("INSERT INTO rental_contracts (organization_id,contract_number,customer_name,vehicle_plate,start_date,end_date,current_km,monthly_fee,status)
+        VALUES ($org,'LEGACY-UPGRADE','Synthetic rental','OLD-PLATE','2034-01-01','2034-12-31',12800,150,'ACTIVE')");
+    $rental = (int) $db->lastInsertId();
+    $db->exec("INSERT INTO rental_meter_readings (organization_id,rental_contract_id,reading_date,kilometers,source)
+        VALUES ($org,$rental,'2034-01-10',12800,'MANUAL')");
+    $db->exec("INSERT INTO rental_deadlines (organization_id,rental_contract_id,deadline_type,due_date,description)
+        VALUES ($org,$rental,'RENEWAL','2034-12-31','Synthetic renewal')");
+    $legacy = static fn (): array => array_map(static fn (string $table): array =>
+        $db->query("SELECT * FROM `$table` WHERE organization_id=$org ORDER BY id")->fetchAll(),
+        ['rental_contracts','rental_deadlines','rental_meter_readings','rental_tickets','rental_ticket_events','rental_invoice_links']);
+    $legacyBefore = $legacy();
     $instance = $identity($db);
     if (count($applied) >= 40) {
         $db->exec("INSERT INTO release_acknowledgements (user_id,release_id,seen_at) VALUES ($owner,'luna-000002','2034-01-01 09:00:00')");
@@ -90,6 +102,14 @@ foreach (array_slice($argv,3) as $index => $prior) {
             'B6 existing release acknowledgement survives upgrade');
     }
     echo 'B6_UPGRADE ', json_encode(['from'=>count($applied),'applied'=>$delta,'elapsed_ms'=>$duration], JSON_THROW_ON_ERROR), PHP_EOL;
+    $vehicleService = class_exists(VehicleService::class) ? new VehicleService($db,$org,$owner) : null;
+    if ($vehicleService !== null) {
+        $assert($legacy() === $legacyBefore && $vehicleService->listing('', false, 1) === [],
+            'B6.2 legacy rental data unchanged; upgrade does not auto-create or auto-link vehicles');
+        $vehicleId = $vehicleService->save(null, ['plate'=>'TEST62','make'=>'Lab','model'=>'Upgrade']);
+        $attachmentBytes = "%PDF-1.4\n% synthetic migration attachment\n%%EOF\n";
+        $attachment = $vehicleService->addDocument($vehicleId, 'Test backup', $attachmentBytes);
+    }
     $workflow = new DocumentWorkflowService($db,$org,$owner);
     $plan = $workflow->preview($source,'SALES_INVOICE',[$line=>4],'2034-01-11',null);
     $key = bin2hex(random_bytes(16));
@@ -112,6 +132,10 @@ foreach (array_slice($argv,3) as $index => $prior) {
     copy($storage.'/private/after.txt',$restoreStorage.'/private/after.txt');
     $assert(RecoveryCheckpoint::compare($before,$frozen,RecoveryCheckpoint::capture($restored,$restoreStorage,'restored-candidate'))['status']
         === 'MATCH_FROZEN_REFERENCE', 'B6 actual post-upgrade SQL and storage restore match the frozen reference');
+    if ($vehicleService !== null) {
+        $assert((new VehicleService($restored,$org,$owner))->document($vehicleId,$attachment)['file_bytes'] === $attachmentBytes,
+            'B6.2 binary vehicle attachment survives real SQL dump and restore');
+    }
     $replayWorkflow = new DocumentWorkflowService($restored,$org,$owner);
     $assert($replayWorkflow->convert($source,'SALES_INVOICE',[$line=>4],'2034-01-11',null,$key,$plan['hash'],$wasReplay) === $draft && $wasReplay,
         'B6 recovered confirmation receipt still prevents a duplicate draft');

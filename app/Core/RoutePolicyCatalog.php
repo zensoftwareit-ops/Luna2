@@ -55,6 +55,7 @@ final class RoutePolicyCatalog
             '#^/operations/hr#' => ['hr', 'hr'],
             '#^/operations/ecommerce#' => ['ecommerce', 'ecommerce'],
             '#^/operations/rental#' => ['rental', 'rental'],
+            '#^/operations/vehicles(?:/|$)#' => ['vehicles', 'vehicles'],
             '#^/operations/calendar#' => ['calendar', 'calendar'],
             '#^/reports/management#' => ['management_reports', 'management_reports'],
             '#^/documents#' => ['sales', null],

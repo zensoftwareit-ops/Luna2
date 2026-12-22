@@ -23,6 +23,7 @@ final class ReleaseNotes
         'purchases' => ['purchases.read', 'purchases.write', 'purchases.export'],
         'imports' => ['imports.read', 'imports.write'],
         'accounting' => ['accounting.read', 'accounting.export', 'accounting.write'],
+        'vehicles' => ['vehicles.read'],
     ];
     private const TARGETS = [
         'whats-new' => ['feature', '/help/whats-new', null, 'workspace.read'],
@@ -31,6 +32,7 @@ final class ReleaseNotes
         'imports' => ['guide', '/help/guide#importazioni', 'imports', 'imports.read'],
         'sales-invoices' => ['feature', '/documents/invoices', 'sales', 'sales.read'],
         'purchase-invoices' => ['feature', '/documents/purchase-invoices', 'purchases', 'purchases.read'],
+        'vehicles' => ['feature', '/operations/vehicles', 'vehicles', 'vehicles.read'],
     ];
 
     public static function importsAudience(string $role): bool

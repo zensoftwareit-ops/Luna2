@@ -140,7 +140,15 @@ $showReleasePrompt = $showHelp && ($status ?? 200) === 200 && ($_SERVER['REQUEST
             <?php if ($enabled('ecommerce')): ?>
                 <a class="nav-link<?= $active('/operations/ecommerce') ?>" href="/operations/ecommerce"><?= View::icon('store') ?><span>Canali e-commerce</span></a>
             <?php endif; ?>
-            <?php if ($enabled('rental')): ?>
+            <?php if ($enabled('vehicles') && $can('vehicles.read')): ?>
+                <details class="nav-group" <?= ($active('/operations/vehicles') || $active('/operations/rental') || $active('/r/rental-')) ? 'open' : '' ?>>
+                    <summary><?= View::icon('car') ?><span>Veicoli</span><?= View::icon('chevron', 'nav-chevron') ?></summary>
+                    <div class="nav-children">
+                        <a class="<?= $active('/operations/vehicles') ?>" href="/operations/vehicles">Anagrafica veicoli</a>
+                        <?php if ($enabled('rental') && $can('rental.read')): ?><a class="<?= $active('/operations/rental') ?>" href="/operations/rental">Noleggio e ticket</a><?php endif; ?>
+                    </div>
+                </details>
+            <?php elseif ($enabled('rental')): ?>
                 <a class="nav-link<?= $active('/operations/rental') ?>" href="/operations/rental"><?= View::icon('car') ?><span>Noleggio e ticket</span></a>
             <?php endif; ?>
             <?php if ($enabled('communications')): ?><a class="nav-link<?= $active('/operations/communications') ?>" href="/operations/communications"><?= View::icon('receipt') ?><span>Comunicazioni</span></a><?php endif; ?>
