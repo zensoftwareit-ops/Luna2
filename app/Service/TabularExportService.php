@@ -315,7 +315,8 @@ final class TabularExportService
         $money = static fn (mixed $value): string => number_format((float) $value, 2, ',', '.') . ' €';
         $balance = (float) $settlement['balance'];
         $sourceReview = !empty($settlement['source_review_required']) || ($settlement['source_reconciliation_mode'] ?? 'STANDARD') === 'DATEV_PRIORITY';
-        $resultLabel = $sourceReview ? 'SALDO DA VERIFICARE' : ($balance > .005 ? 'IVA DA VERSARE' : ($balance < -.005 ? 'CREDITO IVA DA RIPORTARE' : 'LIQUIDAZIONE A ZERO'));
+        $receiptReview = !empty($settlement['receipt_review_required']);
+        $resultLabel = ($sourceReview || $receiptReview) ? 'SALDO DA VERIFICARE' : ($balance > .005 ? 'IVA DA VERSARE' : ($balance < -.005 ? 'CREDITO IVA DA RIPORTARE' : 'LIQUIDAZIONE A ZERO'));
         $company = implode(' · ', array_filter([
             $this->company['business_name'] ?? 'Luna2',
             !empty($this->company['vat_number']) ? 'P.IVA ' . $this->company['vat_number'] : '',
@@ -357,6 +358,9 @@ final class TabularExportService
         $reconciliation = $sourceReview
             ? '<p class="reconciliation"><b>' . $escape(VatSourceOverlap::WARNING) . '</b> Righe native escluse nel calcolo salvato: ' . (int) ($settlement['excluded_document_rows'] ?? 0) . ' (IVA acquisti lorda ' . $money($settlement['excluded_document_purchase_vat'] ?? 0) . ', IVA detraibile ' . $money($settlement['excluded_document_vat_credit'] ?? 0) . ', IVA a debito ' . $money($settlement['excluded_document_vat_debit'] ?? 0) . ').</p>'
             : '';
+        if ($receiptReview) {
+            $reconciliation .= '<p class="reconciliation">' . $escape(VatReceiptGuard::WARNING) . '</p>';
+        }
         $status = match ((string) ($settlement['status'] ?? '')) {
             'PAID' => 'Pagata', 'SUBMITTED' => 'Definitiva', 'CALCULATED' => 'Calcolata', default => 'Bozza',
         };

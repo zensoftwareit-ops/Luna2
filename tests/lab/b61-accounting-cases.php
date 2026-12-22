@@ -5,10 +5,12 @@ declare(strict_types=1);
 use Luna\Service\AccountingService;
 use Luna\Service\InventoryService;
 use Luna\Service\OfficialPrintService;
+use Luna\Service\PartyLedgerService;
 use Luna\Service\ReceivablesService;
 use Luna\Service\VatComplianceService;
 use Luna\Service\VatService;
 use Luna\Service\VatSourceOverlap;
+use Luna\Service\VatReceiptGuard;
 
 // Runs only inside the synthetic schema prepared by fiscal_prints.php.
 $mixedOrg = $add('organizations', [
@@ -98,6 +100,13 @@ $assert($overlap->periods(2037, 5, 6) === [
     ['month' => 6, 'register_type' => 'SALES', 'movement_rows' => 0, 'cash_events' => 1],
 ] && $isBlocked(fn () => $fixturesVat->updateSettlementStatus($calculateMonth(6), 'SUBMITTED')),
     'E01/E06 cash-only overlap uses the recognition month, not the movement month');
+$moveVat('DOCUMENT', 11, 150, 33, ['register_type' => 'PURCHASES', 'deductible_vat' => 33, 'vat_due_amount' => 0]);
+$moveVat('DATEV_PDF', 11, 100, 22, ['register_type' => 'PURCHASES', 'deductible_vat' => 22, 'vat_due_amount' => 0]);
+$november = $calculateMonth(11);
+$assert((float) $readSettlement($november)['balance'] === -22.0 && $isBlocked(fn () => $fixturesVat->calculateSettlement([
+    'period_type' => 'MONTHLY', 'period_year' => 2037, 'period_number' => 12,
+])) && (int) $db->query("SELECT COUNT(*) FROM vat_settlements WHERE organization_id=$mixedOrg AND period_year=2037 AND period_number=12")->fetchColumn() === 0,
+    'E01 provisional mixed-source credit cannot silently propagate to the next period');
 
 $stock = new InventoryService($db, $mixedOrg, $user);
 $warehouse = $add('warehouses', ['organization_id' => $mixedOrg, 'code' => 'LAB-E11', 'name' => 'Magazzino sintetico']);
@@ -203,3 +212,33 @@ $dates = $db->query("SELECT document_date, registration_date, sdi_received_at FR
 $postingDate = $db->query("SELECT entry_date FROM journal_entries WHERE id=$entry")->fetchColumn();
 $assert($dates === ['document_date' => '2037-09-30', 'registration_date' => '2037-10-05', 'sdi_received_at' => '2037-10-02 09:00:00']
     && $postingDate === '2037-10-05', 'E02 original dates not overwritten by posting; technical default, not a detraction rule');
+
+$tooEarly = $purchase('E02/37', 100, 22, 0);
+$db->exec("UPDATE documents SET registration_date='2037-09-30' WHERE id=$tooEarly");
+$db->exec("INSERT INTO document_vat_summaries (organization_id,document_id,line_number,vat_code,vat_rate,taxable_amount,vat_amount,deductible_percent,source_type)
+    VALUES ($mixedOrg,$tooEarly,1,'E02',22,100,22,100,'MANUAL')");
+$september = $calculateMonth(9);
+$guard = new VatReceiptGuard($db, $mixedOrg);
+$blockedReceipt = false;
+try { $fixturesVat->updateSettlementStatus($september, 'SUBMITTED'); }
+catch (InvalidArgumentException $exception) { $blockedReceipt = $exception->getMessage() === VatReceiptGuard::WARNING; }
+$assert($blockedReceipt && $guard->hasPrematureDeduction(2037, 9, 9)
+    && $readSettlement($september)['status'] === 'CALCULATED'
+    && $db->query("SELECT registration_date FROM documents WHERE id=$tooEarly")->fetchColumn() === '2037-09-30',
+    'E02 the 22 with known receipt in October cannot be finalised in September; no date is silently moved');
+
+$ledger = new PartyLedgerService($db,$mixedOrg);
+$lockedEntry = $add('journal_entries', ['organization_id'=>$mixedOrg,'protocol_number'=>'E03-LOCKED','entry_date'=>'2037-11-15',
+    'competence_date'=>'2037-11-15','entry_type'=>'MANUAL','description'=>'Test','counterparty'=>'Fornitore sintetico',
+    'status'=>'POSTED','is_finalized'=>1,'total_debit'=>122,'total_credit'=>122]);
+$lockedLine = $add('journal_entry_lines', ['organization_id'=>$mixedOrg,'journal_entry_id'=>$lockedEntry,'line_number'=>1,'account_id'=>$payable,
+    'credit'=>122,'debit'=>0,'description'=>'Storico da attribuire']);
+$ledger->synchronize();
+$totals = $ledger->integrity('SUPPLIER');
+$manualDenied = false;
+try { $ledger->assignLine('SUPPLIER', $lockedLine, $supplier); }
+catch (InvalidArgumentException) { $manualDenied = true; }
+$assert($manualDenied && $totals['unassigned_credit'] === 122.0 && !$totals['is_balanced']
+    && $totals['assigned_credit'] + $totals['unassigned_credit'] === $totals['total_credit']
+    && $db->query("SELECT supplier_id FROM journal_entry_lines WHERE id=$lockedLine")->fetchColumn() === null,
+    'E03 a definitive line stays unassigned; assigned plus unassigned exactly matches the control account');

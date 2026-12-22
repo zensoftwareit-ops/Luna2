@@ -203,11 +203,15 @@ final class OfficialPrintService
         $firstYear = (int) $from->format('Y');
         $lastYear = (int) $to->format('Y');
         $overlap = new VatSourceOverlap($this->db, $this->organizationId);
+        $receiptGuard = new VatReceiptGuard($this->db, $this->organizationId);
         for ($year = $firstYear; $year <= $lastYear; $year++) {
             $first = $year === $firstYear ? (int) $from->format('n') : 1;
             $last = $year === $lastYear ? (int) $to->format('n') : 12;
             if ($overlap->periods($year, $first, $last) !== []) {
                 throw new InvalidArgumentException(VatSourceOverlap::WARNING);
+            }
+            if ($receiptGuard->hasPrematureDeduction($year, $first, $last)) {
+                throw new InvalidArgumentException(VatReceiptGuard::WARNING);
             }
         }
         $this->issues = [];
@@ -478,6 +482,7 @@ final class OfficialPrintService
                  WHERE d.organization_id = ? AND d.settlement_id = ? ORDER BY d.register_type, d.vat_code, d.vat_rate, d.vat_nature"
             );
             $sourceOverlap = new VatSourceOverlap($this->db, $this->organizationId);
+            $receiptGuard = new VatReceiptGuard($this->db, $this->organizationId);
             foreach ($settlements->fetchAll() as $settlement) {
                 [$periodStart, $periodEnd] = $this->settlementPeriod($settlement);
                 if ($periodEnd < $from || $periodStart > $to) {
@@ -490,6 +495,9 @@ final class OfficialPrintService
                     . $settlement['period_number'] . '/' . $settlement['period_year'];
                 if ($sourceOverlap->settlementNeedsReview($settlement)) {
                     $this->issues[] = $periodLabel . ': ' . VatSourceOverlap::WARNING;
+                }
+                if ($receiptGuard->settlementNeedsReview($settlement)) {
+                    $this->issues[] = $periodLabel . ': ' . VatReceiptGuard::WARNING;
                 }
                 $details->execute([$this->organizationId, $settlement['id']]);
                 $detailRows = $details->fetchAll(PDO::FETCH_NUM);

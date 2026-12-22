@@ -10,6 +10,12 @@ use PDO;
 
 final class PartyLedgerService
 {
+    private const MUTABLE_ENTRY = "e.is_finalized = 0 AND NOT EXISTS (
+        SELECT 1 FROM accounting_period_locks pl
+        WHERE pl.organization_id=e.organization_id AND pl.scope='ACCOUNTING'
+          AND pl.unlocked_at IS NULL AND e.entry_date BETWEEN pl.starts_on AND pl.ends_on
+    )";
+
     public function __construct(private readonly PDO $db, private readonly int $organizationId) {}
 
     public function historyStartDate(): string
@@ -30,6 +36,7 @@ final class PartyLedgerService
      */
     public function synchronize(): array
     {
+        $mutable = self::MUTABLE_ENTRY;
         $counts = ['codes' => 0, 'open_items' => 0, 'document_items' => 0, 'documents' => 0, 'payments' => 0, 'historical' => 0, 'datev_rows' => 0];
         foreach ([['customers', 'CLI-'], ['suppliers', 'FOR-']] as [$table, $prefix]) {
             $statement = $this->db->prepare(
@@ -83,6 +90,7 @@ final class PartyLedgerService
                  JOIN documents d ON d.id = e.source_id AND d.organization_id = e.organization_id
                  SET l.{$column} = d.counterparty_id, l.{$otherColumn} = NULL
                  WHERE l.organization_id = ? AND e.source_type = 'DOCUMENT' AND d.counterparty_type = ?
+                   AND {$mutable}
                    AND d.counterparty_id IS NOT NULL
                    AND EXISTS (SELECT 1 FROM accounting_open_items i
                                WHERE i.organization_id = l.organization_id AND i.document_id = d.id
@@ -101,6 +109,7 @@ final class PartyLedgerService
                  JOIN accounting_open_items i ON i.id = allocation.open_item_id AND i.organization_id = allocation.organization_id
                  SET l.{$column} = i.party_id, l.{$otherColumn} = NULL
                  WHERE l.organization_id = ? AND e.source_type IN ('PAYMENT','PAYMENT_REVERSAL')
+                   AND {$mutable}
                    AND i.party_type = ? AND i.party_id IS NOT NULL
                    AND l.account_id = i.account_id"
             );
@@ -121,6 +130,7 @@ final class PartyLedgerService
                    AND LOWER(TRIM(p.business_name)) = LOWER(TRIM(e.counterparty))
                  SET l.{$column} = p.id
                  WHERE l.organization_id = ? AND l.{$column} IS NULL AND COALESCE(e.counterparty, '') <> ''
+                   AND {$mutable}
                    AND (SELECT COUNT(*) FROM {$table} unique_party
                         WHERE unique_party.organization_id = e.organization_id
                           AND LOWER(TRIM(unique_party.business_name)) = LOWER(TRIM(e.counterparty))) = 1"
@@ -187,7 +197,7 @@ final class PartyLedgerService
         return (int) $statement->fetchColumn();
     }
 
-    /** @return array{total_debit:float,total_credit:float,assigned_debit:float,assigned_credit:float,unassigned_count:int,is_balanced:bool} */
+    /** @return array{total_debit:float,total_credit:float,assigned_debit:float,assigned_credit:float,unassigned_debit:float,unassigned_credit:float,unassigned_count:int,is_balanced:bool} */
     public function integrity(string $type): array
     {
         [, $idColumn, , ] = $this->typeConfig($type);
@@ -196,6 +206,8 @@ final class PartyLedgerService
             "SELECT COALESCE(SUM(l.debit),0) AS total_debit, COALESCE(SUM(l.credit),0) AS total_credit,
                     COALESCE(SUM(CASE WHEN l.{$idColumn} IS NOT NULL THEN l.debit ELSE 0 END),0) AS assigned_debit,
                     COALESCE(SUM(CASE WHEN l.{$idColumn} IS NOT NULL THEN l.credit ELSE 0 END),0) AS assigned_credit,
+                    COALESCE(SUM(CASE WHEN l.{$idColumn} IS NULL THEN l.debit ELSE 0 END),0) AS unassigned_debit,
+                    COALESCE(SUM(CASE WHEN l.{$idColumn} IS NULL THEN l.credit ELSE 0 END),0) AS unassigned_credit,
                     SUM(CASE WHEN l.{$idColumn} IS NULL THEN 1 ELSE 0 END) AS unassigned_count
              FROM journal_entry_lines l
              JOIN journal_entries e ON e.id = l.journal_entry_id AND e.organization_id = l.organization_id
@@ -210,6 +222,8 @@ final class PartyLedgerService
             'total_credit' => (float) ($row['total_credit'] ?? 0),
             'assigned_debit' => (float) ($row['assigned_debit'] ?? 0),
             'assigned_credit' => (float) ($row['assigned_credit'] ?? 0),
+            'unassigned_debit' => (float) ($row['unassigned_debit'] ?? 0),
+            'unassigned_credit' => (float) ($row['unassigned_credit'] ?? 0),
             'unassigned_count' => (int) ($row['unassigned_count'] ?? 0),
             'is_balanced' => false,
         ];
@@ -233,6 +247,7 @@ final class PartyLedgerService
     /** @return array<string,mixed> */
     public function assignLine(string $type, int $lineId, int $partyId): array
     {
+        $mutable = self::MUTABLE_ENTRY;
         [$table, $idColumn] = $this->typeConfig($type);
         $mapping = $type === 'SUPPLIER' ? 'TRADE_PAYABLES' : 'TRADE_RECEIVABLES';
         $party = $this->db->prepare("SELECT id, code, business_name FROM {$table} WHERE id = ? AND organization_id = ? AND active = 1");
@@ -244,14 +259,15 @@ final class PartyLedgerService
         $otherColumn = $idColumn === 'supplier_id' ? 'customer_id' : 'supplier_id';
         $statement = $this->db->prepare(
             "UPDATE journal_entry_lines l
+             JOIN journal_entries e ON e.id=l.journal_entry_id AND e.organization_id=l.organization_id
              JOIN accounting_account_mappings m ON m.organization_id = l.organization_id
                AND m.mapping_key = ? AND m.account_id = l.account_id
              SET l.{$idColumn} = ?, l.{$otherColumn} = NULL
-             WHERE l.id = ? AND l.organization_id = ?"
+             WHERE l.id = ? AND l.organization_id = ? AND {$mutable}"
         );
         $statement->execute([$mapping, $partyId, $lineId, $this->organizationId]);
         if ($statement->rowCount() !== 1) {
-            throw new InvalidArgumentException('Riga non trovata oppure non appartenente al conto collettivo selezionato.');
+            throw new InvalidArgumentException('Riga non associabile: verifica il conto collettivo e che la scrittura non sia definitiva o in un periodo chiuso.');
         }
         return ['line_id' => $lineId, 'party_id' => $partyId, 'party_code' => $partyRow['code'], 'party_name' => $partyRow['business_name']];
     }
@@ -609,6 +625,7 @@ final class PartyLedgerService
 
     private function matchHistoricalLines(): int
     {
+        $mutable = self::MUTABLE_ENTRY;
         $updated = 0;
         foreach ([
             ['SUPPLIER', 'suppliers', 'supplier_id', 'TRADE_PAYABLES'],
@@ -627,11 +644,14 @@ final class PartyLedgerService
                  LEFT JOIN journal_entry_lines all_lines ON all_lines.journal_entry_id = e.id
                    AND all_lines.organization_id = e.organization_id
                  WHERE l.organization_id = ? AND l.{$idColumn} IS NULL AND e.status = 'POSTED'
+                   AND {$mutable}
                  GROUP BY l.id, e.id, e.entry_date, e.document_number, e.counterparty, e.description
                  ORDER BY e.entry_date, e.id, l.id LIMIT 10000"
             );
             $statement->execute([$mapping, $this->organizationId]);
-            $save = $this->db->prepare("UPDATE journal_entry_lines SET {$idColumn} = ? WHERE id = ? AND organization_id = ? AND {$idColumn} IS NULL");
+            $save = $this->db->prepare("UPDATE journal_entry_lines l
+                JOIN journal_entries e ON e.id=l.journal_entry_id AND e.organization_id=l.organization_id
+                SET l.{$idColumn} = ? WHERE l.id = ? AND l.organization_id = ? AND l.{$idColumn} IS NULL AND {$mutable}");
             foreach ($statement->fetchAll() as $line) {
                 $partyId = $this->candidateForLine($line, $parties, $documentMap);
                 if (!$partyId) {
@@ -646,6 +666,7 @@ final class PartyLedgerService
 
     private function matchHistoricalLinesFromDatevRows(bool $repairAssigned = false): int
     {
+        $mutable = self::MUTABLE_ENTRY;
         $updated = 0;
         foreach ([
             ['suppliers', 'supplier_id', 'TRADE_PAYABLES'],
@@ -658,7 +679,7 @@ final class PartyLedgerService
                  JOIN accounting_account_mappings m ON m.organization_id = l.organization_id
                    AND m.mapping_key = ? AND m.account_id = l.account_id
                  WHERE l.organization_id = ? " . ($repairAssigned ? '' : "AND l.{$idColumn} IS NULL ") . "AND e.status = 'POSTED'
-                   AND e.entry_type IN ('DATEV_IMPORT','OPENING','CLOSING')"
+                   AND e.entry_type IN ('DATEV_IMPORT','OPENING','CLOSING') AND {$mutable}"
             );
             $targetStatement->execute([$mapping, $this->organizationId]);
             $entryIds = array_values(array_unique(array_map('intval', $targetStatement->fetchAll(PDO::FETCH_COLUMN))));
@@ -730,8 +751,10 @@ final class PartyLedgerService
             $parties = $this->ensureDatevParties($table, $sourcePartyNames);
             $otherColumn = $idColumn === 'supplier_id' ? 'customer_id' : 'supplier_id';
             $save = $this->db->prepare(
-                "UPDATE journal_entry_lines SET {$idColumn} = ?, {$otherColumn} = NULL
-                 WHERE id = ? AND organization_id = ? " . ($repairAssigned ? '' : "AND {$idColumn} IS NULL")
+                "UPDATE journal_entry_lines l
+                 JOIN journal_entries e ON e.id=l.journal_entry_id AND e.organization_id=l.organization_id
+                 SET l.{$idColumn} = ?, l.{$otherColumn} = NULL
+                 WHERE l.id = ? AND l.organization_id = ? AND {$mutable} " . ($repairAssigned ? '' : "AND l.{$idColumn} IS NULL")
             );
             foreach ($linesByEntry as $entryId => $lines) {
                 $sources = $sourcesByEntry[$entryId] ?? [];

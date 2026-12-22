@@ -13,6 +13,7 @@ use Luna\Service\TabularExportService;
 use Luna\Service\TrialBalanceService;
 use Luna\Service\VatService;
 use Luna\Service\VatSourceOverlap;
+use Luna\Service\VatReceiptGuard;
 use RuntimeException;
 
 final class AccountingController extends BaseController
@@ -685,7 +686,8 @@ final class AccountingController extends BaseController
         $statement->execute([(int) $id, Auth::organizationId()]);
         $details = $statement->fetchAll();
         $sourceReview = (new VatSourceOverlap($this->db, Auth::organizationId()))->settlementNeedsReview($settlement);
-        $this->view->render('accounting/vat-settlement', compact('settlement', 'details', 'sourceReview') + ['title' => 'Liquidazione IVA']);
+        $receiptReview = (new VatReceiptGuard($this->db, Auth::organizationId()))->settlementNeedsReview($settlement);
+        $this->view->render('accounting/vat-settlement', compact('settlement', 'details', 'sourceReview', 'receiptReview') + ['title' => 'Liquidazione IVA']);
     }
 
     public function exportVatSettlement(string $id, string $format): never
@@ -706,6 +708,7 @@ final class AccountingController extends BaseController
         $statement->execute([(int) $id, Auth::organizationId()]);
         $rows = $statement->fetchAll();
         $settlement['source_review_required'] = (new VatSourceOverlap($this->db, Auth::organizationId()))->settlementNeedsReview($settlement);
+        $settlement['receipt_review_required'] = (new VatReceiptGuard($this->db, Auth::organizationId()))->settlementNeedsReview($settlement);
         if (strtolower($format) === 'pdf') {
             $this->exporter()->streamVatSettlementPdf($settlement, $rows, 'liquidazione-iva-' . $settlement['period_year'] . '-' . $settlement['period_number']);
         }
@@ -719,6 +722,9 @@ final class AccountingController extends BaseController
         ];
         if ($settlement['source_review_required']) {
             $rows[] = ['register_type' => 'FONTI DA VERIFICARE', 'vat_description' => VatSourceOverlap::WARNING];
+        }
+        if ($settlement['receipt_review_required']) {
+            $rows[] = ['register_type' => 'RICEZIONE DA VERIFICARE', 'vat_description' => VatReceiptGuard::WARNING];
         }
         $this->exporter()->stream($format, 'Liquidazione IVA', [
             ['key' => 'register_type', 'label' => 'Registro'],

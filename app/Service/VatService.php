@@ -589,10 +589,13 @@ final class VatService
         if (!$current || $current['status'] === 'DRAFT') {
             throw new InvalidArgumentException('Liquidazione non trovata o non calcolata.');
         }
-        if (in_array($status, ['SUBMITTED', 'PAID'], true)
-            && !in_array($current['status'], ['SUBMITTED', 'PAID'], true)
-            && (new VatSourceOverlap($this->db, $this->organizationId))->settlementNeedsReview($current)) {
-            throw new InvalidArgumentException(VatSourceOverlap::WARNING . ' La liquidazione non può diventare definitiva.');
+        if (in_array($status, ['SUBMITTED', 'PAID'], true) && !in_array($current['status'], ['SUBMITTED', 'PAID'], true)) {
+            if ((new VatSourceOverlap($this->db, $this->organizationId))->settlementNeedsReview($current)) {
+                throw new InvalidArgumentException(VatSourceOverlap::WARNING . ' La liquidazione non può diventare definitiva.');
+            }
+            if ((new VatReceiptGuard($this->db, $this->organizationId))->settlementNeedsReview($current)) {
+                throw new InvalidArgumentException(VatReceiptGuard::WARNING);
+            }
         }
         $statement = $this->db->prepare(
             "UPDATE vat_settlements SET status = ?, payment_date = ?, payment_reference = ?, updated_by = ?, updated_at = NOW()
@@ -615,7 +618,7 @@ final class VatService
             $previousPeriod = $periodType === 'MONTHLY' ? 12 : 4;
         }
         $statement = $this->db->prepare(
-            "SELECT id, balance FROM vat_settlements
+            "SELECT id, balance, status, period_type, period_year, period_number, source_reconciliation_mode FROM vat_settlements
              WHERE organization_id = ? AND period_type = ? AND period_year = ? AND period_number = ?
                AND status IN ('CALCULATED','SUBMITTED','PAID') LIMIT 1"
         );
@@ -624,7 +627,16 @@ final class VatService
         if (!$row) {
             return null;
         }
-        return ['id' => (int) $row['id'], 'credit' => round(max(0, -(float) $row['balance']), 2)];
+        $credit = round(max(0, -(float) $row['balance']), 2);
+        if ($credit > 0 && $row['status'] === 'CALCULATED'
+            && (new VatSourceOverlap($this->db, $this->organizationId))->settlementNeedsReview($row)) {
+            throw new InvalidArgumentException(VatSourceOverlap::WARNING . ' Il credito provvisorio precedente non può essere riportato automaticamente.');
+        }
+        if ($credit > 0 && $row['status'] === 'CALCULATED'
+            && (new VatReceiptGuard($this->db, $this->organizationId))->settlementNeedsReview($row)) {
+            throw new InvalidArgumentException(VatReceiptGuard::WARNING . ' Il credito provvisorio precedente non può essere riportato automaticamente.');
+        }
+        return ['id' => (int) $row['id'], 'credit' => $credit];
     }
 
     public function invalidateForDate(string $date): void

@@ -13,6 +13,9 @@ $isSupplier = $type === 'SUPPLIER';
 </nav>
 
 <div class="alert <?= $integrity['is_balanced'] ? 'alert-success' : 'alert-warning' ?>"><?= View::icon($integrity['is_balanced'] ? 'check' : 'alert') ?><span><strong><?= $integrity['is_balanced'] ? 'Quadratura sottoconti completata.' : 'Quadratura sottoconti da completare.' ?></strong> Dare e Avere dei sottoconti <?= $isSupplier ? 'fornitori' : 'clienti' ?> sono confrontati con il relativo conto collettivo: <?= View::money($integrity['assigned_debit']) ?> / <?= View::money($integrity['assigned_credit']) ?> su <?= View::money($integrity['total_debit']) ?> / <?= View::money($integrity['total_credit']) ?>.<?= $integrity['unassigned_count'] ? ' Restano ' . (int) $integrity['unassigned_count'] . ' movimenti da associare.' : ' Nessun movimento escluso.' ?></span></div>
+<?php if (!empty($integrity['unassigned_count'])): ?>
+<p>Importi da attribuire: Dare <?= View::money($integrity['unassigned_debit'] ?? 0) ?> · Avere <?= View::money($integrity['unassigned_credit'] ?? 0) ?>.</p>
+<?php endif; ?>
 
 <section class="filter-toolbar-card"><form method="get" class="party-ledger-filter"><input type="hidden" name="party_type" value="<?= View::e($type) ?>"><label class="field"><span>Cerca sottoconto</span><span class="search-control"><?= View::icon('search') ?><input type="search" name="q" value="<?= View::e($search) ?>" placeholder="Codice, ragione sociale o Partita IVA…" autocomplete="off"></span></label><label class="field"><span>Dal</span><input type="date" name="from" value="<?= View::e($from) ?>"></label><label class="field"><span>Al</span><input type="date" name="to" value="<?= View::e($to) ?>"></label><div class="filter-submit-actions"><button class="button primary" type="submit">Filtra</button><a class="button ghost" href="/accounting/subledgers?party_type=<?= View::e($type) ?>">Azzera</a></div></form></section>
 

@@ -118,6 +118,9 @@ final class VatComplianceService
         if ($overlap !== []) {
             $errors[] = VatSourceOverlap::WARNING;
         }
+        if ((new VatReceiptGuard($this->db, $this->organizationId))->hasPrematureDeduction($year, $monthFrom, $monthTo)) {
+            $errors[] = VatReceiptGuard::WARNING;
+        }
         $articleDetails = [];
         foreach ($months as $month => &$summary) {
             array_push($articleDetails, ...$summary['article_details']);
@@ -282,6 +285,9 @@ final class VatComplianceService
         if ($overlap !== []) {
             $errors[] = VatSourceOverlap::WARNING;
         }
+        if ((new VatReceiptGuard($this->db, $this->organizationId))->hasPrematureDeduction($year, 1, 12)) {
+            $errors[] = VatReceiptGuard::WARNING;
+        }
         if ($settlementRows === []) {
             $errors[] = 'Nessuna liquidazione IVA disponibile per l’esercizio.';
         }
@@ -342,6 +348,9 @@ final class VatComplianceService
                 $first = isset($snapshot['quarter_number']) ? $last - 2 : 1;
                 if ((new VatSourceOverlap($this->db, $this->organizationId))->periods((int) $snapshot['fiscal_year'], $first, $last) !== []) {
                     throw new RuntimeException(VatSourceOverlap::WARNING);
+                }
+                if ((new VatReceiptGuard($this->db, $this->organizationId))->hasPrematureDeduction((int) $snapshot['fiscal_year'], $first, $last)) {
+                    throw new RuntimeException(VatReceiptGuard::WARNING);
                 }
                 $validation = json_decode((string) ($snapshot['validation_json'] ?? ''), true);
                 if ($table === 'lipe_communications' && empty(json_decode((string) ($snapshot['payload_json'] ?? ''), true)['article_detail_version'])) {
