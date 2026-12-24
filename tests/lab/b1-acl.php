@@ -257,6 +257,8 @@ try {
     if (getenv('LUNA_B6_PERF') === '1') { require __DIR__ . '/b6-performance.php'; }
     require __DIR__ . '/b62-vehicles-http.php';
     require __DIR__ . '/b62-fleet-http.php';
+    require __DIR__ . '/b63-fleet.php';
+    if (getenv('LUNA_B63_PERF') === '1') { require __DIR__ . '/b63-performance.php'; }
 } finally {
     if (isset($runtimeManifest) && is_string($runtimeManifest)) {
         file_put_contents($runtimePath, $runtimeManifest);

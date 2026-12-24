@@ -21,7 +21,7 @@ foreach($deadlines as $item) {
 foreach (array_merge($events,$calendarLegacy??[]) as $entry) {
     if (in_array($entry['status'],['CANCELLED','CLOSED'],true)) { continue; }
     $start=max($from,substr($entry['starts_at'],0,10));
-    $end=$entry['status']==='OUT' && $entry['ends_at']<date('Y-m-d H:i:s') ? $to :
+    $end=$entry['status']==='OUT' && $entry['ends_at']<=date('Y-m-d H:i:s') ? $to :
         min($to,(new DateTimeImmutable($entry['ends_at']))->modify('-1 second')->format('Y-m-d'));
     for ($day=new DateTimeImmutable($start);$day->format('Y-m-d')<=$end;$day=$day->modify('+1 day')) {
         $markers[$day->format('Y-m-d')][]=$entry;

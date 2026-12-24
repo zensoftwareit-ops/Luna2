@@ -40,7 +40,7 @@ try {
         $env:LUNA_B3_BROWSER_RUNNER = Join-Path $PSScriptRoot 'b3-browser.cjs'
         if ($ScreenshotDirectory) { $env:LUNA_B3_SCREENSHOTS = (New-Item -ItemType Directory -Force -Path $ScreenshotDirectory).FullName }
     }
-    & $phpPath -n -d "extension_dir=$ext" -d extension=pdo_mysql -d extension=mbstring (Join-Path $PSScriptRoot 'b1-acl.php') $temp $nonce
+    & $phpPath -n -d "extension_dir=$ext" -d extension=pdo_mysql -d extension=mbstring -d extension=zip (Join-Path $PSScriptRoot 'b1-acl.php') $temp $nonce
     if ($LASTEXITCODE -ne 0) { throw 'B1 ACL regression failed.' }
     & $phpPath -n -d "extension_dir=$ext" -d extension=pdo_mysql -d extension=mbstring (Join-Path $PSScriptRoot 'b2-regression.php') $temp $nonce
     if ($LASTEXITCODE -ne 0) { throw 'B2 autonomy regression failed.' }

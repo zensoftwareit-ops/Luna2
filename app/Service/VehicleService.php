@@ -28,12 +28,12 @@ final class VehicleService
         $offset = (max(1, min(100000, $page)) - 1) * 50;
         return $this->rows(
             "SELECT v.*, (SELECT COUNT(*) FROM vehicle_tasks t WHERE t.organization_id = v.organization_id
-                AND t.vehicle_id = v.id AND t.completed_date IS NULL AND (t.due_date <= CURRENT_DATE()
+                AND t.vehicle_id = v.id AND t.completed_date IS NULL AND (t.due_date <= ?
                     OR (t.due_km IS NOT NULL AND t.due_km <= v.odometer_km))) AS due_count
              FROM vehicles v WHERE v.organization_id = ? AND v.archived = ?
                AND (v.plate LIKE ? OR CONCAT_WS(' ', v.make, v.model, v.vin) LIKE ?)
              ORDER BY v.plate LIMIT 51 OFFSET {$offset}",
-            [$this->org, (int) $archived, $plate === '%%' && $query !== '' ? $search : $plate, $search],
+            [date('Y-m-d'), $this->org, (int) $archived, $plate === '%%' && $query !== '' ? $search : $plate, $search],
         );
     }
 

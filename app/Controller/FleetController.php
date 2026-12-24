@@ -113,6 +113,10 @@ final class FleetController extends BaseController
 
     private function stream(string $format,bool $rental): never
     {
+        $format=strtolower($format);
+        if (!in_array($format,['csv','xlsx','pdf'],true)) {
+            $this->redirect($this->path($rental),'Formato di esportazione non supportato.','error');
+        }
         [$first,$last,$vehicle] = $this->filters();
         $rows = $this->fleet()->agenda($first,$last,$vehicle,$rental,$this->rentalVisible());
         $columns = [

@@ -96,10 +96,10 @@ final class FleetService
             FROM fleet_agenda a JOIN vehicles v ON v.id=a.vehicle_id AND v.organization_id=a.organization_id
             LEFT JOIN customers c ON c.id=a.customer_id AND c.organization_id=a.organization_id
             LEFT JOIN users u ON u.id=a.assignee_id AND u.organization_id=a.organization_id
-            WHERE a.organization_id=? AND a.starts_at<? AND (a.ends_at>? OR (a.status='OUT' AND a.ends_at<NOW()))
+            WHERE a.organization_id=? AND a.starts_at<? AND (a.ends_at>? OR (a.status='OUT' AND a.ends_at<=?))
               AND (?=0 OR a.vehicle_id=?)"
               . ($rentalOnly ? " AND a.kind='RENTAL'" : (!$showRentals ? " AND a.kind<>'RENTAL'" : ''))
-              . ' ORDER BY a.starts_at,a.id LIMIT 501', [$this->org,$last,$first,$vehicle,$vehicle]);
+              . ' ORDER BY a.starts_at,a.id LIMIT 501', [$this->org,$last,$first,date('Y-m-d H:i:s'),$vehicle,$vehicle]);
     }
 
     public function rentalLegacy(string $first, string $last, int $vehicle = 0): array
@@ -289,15 +289,25 @@ final class FleetService
 
     public function deadlines(int $vehicle = 0, bool $history = false): array
     {
+        $today=date('Y-m-d');
         return $this->rows("SELECT d.*,v.plate,v.odometer_km,
               CASE WHEN d.closed_on IS NOT NULL THEN 'DONE'
-                   WHEN d.due_on<=CURRENT_DATE() OR d.due_km<=v.odometer_km THEN 'DUE'
-                   WHEN d.due_on<=DATE_ADD(CURRENT_DATE(),INTERVAL d.remind_days DAY)
+                   WHEN d.due_on<=? OR d.due_km<=v.odometer_km THEN 'DUE'
+                   WHEN d.due_on<=DATE_ADD(CAST(? AS DATE),INTERVAL d.remind_days DAY)
                         OR d.due_km<=v.odometer_km+d.remind_km THEN 'REMIND' ELSE 'LATER' END AS flag
              FROM fleet_deadlines d JOIN vehicles v ON v.organization_id=d.organization_id AND v.id=d.vehicle_id
              WHERE d.organization_id=? AND (?=0 OR d.vehicle_id=?)"
             . ($history ? '' : ' AND d.closed_on IS NULL AND v.archived=0')
-            . " ORDER BY FIELD(flag,'DUE','REMIND','LATER','DONE'), d.due_on,d.id LIMIT 501",[$this->org,$vehicle,$vehicle]);
+            . " ORDER BY FIELD(flag,'DUE','REMIND','LATER','DONE'), d.due_on,d.id LIMIT 501",[$today,$today,$this->org,$vehicle,$vehicle]);
+    }
+
+    public function reminderCount(): int
+    {
+        return (int)$this->sql("SELECT COUNT(*) FROM fleet_deadlines d
+            JOIN vehicles v ON v.id=d.vehicle_id AND v.organization_id=d.organization_id
+            WHERE d.organization_id=? AND d.closed_on IS NULL AND v.archived=0
+              AND (d.due_on<=DATE_ADD(CAST(? AS DATE),INTERVAL d.remind_days DAY)
+                   OR d.due_km<=v.odometer_km+d.remind_km)",[$this->org,date('Y-m-d')])->fetchColumn();
     }
 
     public function addDeadline(int $vehicle, array $data): int
@@ -421,21 +431,22 @@ final class FleetService
 
     public function assertVehicleChange(array $vehicle,string $plate,bool $archived): void
     {
+        $now=date('Y-m-d H:i:s');
         if ($archived && !$vehicle['archived']
-            && $this->get("SELECT id FROM fleet_agenda WHERE organization_id=? AND vehicle_id=? AND (status='OUT' OR (status='RESERVED' AND ends_at>NOW())) LIMIT 1",
-                [$this->org,$vehicle['id']])) {
+            && $this->get("SELECT id FROM fleet_agenda WHERE organization_id=? AND vehicle_id=? AND (status='OUT' OR (status='RESERVED' AND ends_at>?)) LIMIT 1",
+                [$this->org,$vehicle['id'],$now])) {
             throw new InvalidArgumentException('Il veicolo ha occupazioni attive o future. Chiudile o annullale prima di archiviarlo.');
         }
         if ($archived && !$vehicle['archived'] && $this->get("SELECT c.id FROM rental_contracts c LEFT JOIN vehicle_rental_links l
             ON l.organization_id=c.organization_id AND l.rental_contract_id=c.id
-            WHERE c.organization_id=? AND c.status IN ('ACTIVE','EXPIRING') AND c.end_date>=CURRENT_DATE()
+            WHERE c.organization_id=? AND c.status IN ('ACTIVE','EXPIRING') AND c.end_date>=?
               AND (l.vehicle_id=? OR (l.vehicle_id IS NULL AND UPPER(REPLACE(REPLACE(TRIM(c.vehicle_plate),' ',''),'-',''))=?)) LIMIT 1",
-            [$this->org,$vehicle['id'],$vehicle['plate']])) {
+            [$this->org,substr($now,0,10),$vehicle['id'],$vehicle['plate']])) {
             throw new InvalidArgumentException('Il veicolo è ancora impegnato da un contratto Noleggio storico.');
         }
         if ($plate !== $vehicle['plate']) {
-            $slots = $this->rows("SELECT id,starts_at,ends_at FROM fleet_agenda WHERE organization_id=? AND vehicle_id=? AND status IN ('RESERVED','OUT') AND ends_at>NOW()",
-                [$this->org,$vehicle['id']]);
+            $slots = $this->rows("SELECT id,starts_at,ends_at FROM fleet_agenda WHERE organization_id=? AND vehicle_id=? AND status IN ('RESERVED','OUT') AND ends_at>?",
+                [$this->org,$vehicle['id'],$now]);
             foreach ($slots as $slot) {
                 $this->assertFree(array_replace($vehicle,['plate'=>$plate]),$slot['starts_at'],$slot['ends_at'],(int)$slot['id']);
             }
@@ -451,8 +462,8 @@ final class FleetService
     private function assertFree(array $v,string $start,string $end,int $skip = 0,int $skipLegacy = 0,bool $rental = false): void
     {
         $hit = $this->get("SELECT id FROM fleet_agenda WHERE organization_id=? AND vehicle_id=? AND id<>?
-           AND status IN ('RESERVED','OUT') AND starts_at<? AND (ends_at>? OR (status='OUT' AND ends_at<NOW())) LIMIT 1",
-           [$this->org,$v['id'],$skip,$end,$start]);
+           AND status IN ('RESERVED','OUT') AND starts_at<? AND (ends_at>? OR (status='OUT' AND ends_at<=?)) LIMIT 1",
+           [$this->org,$v['id'],$skip,$end,$start,date('Y-m-d H:i:s')]);
         if ($hit) { throw new InvalidArgumentException('Veicolo occupato nell’intervallo: controlla prenotazioni, assegnazioni o manutenzioni.'); }
         $hit = $this->get("SELECT c.id FROM rental_contracts c LEFT JOIN vehicle_rental_links l
            ON l.organization_id=c.organization_id AND l.rental_contract_id=c.id

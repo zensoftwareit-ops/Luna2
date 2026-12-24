@@ -202,11 +202,7 @@ final class WorkspaceService
         $permissions=new PermissionGate(require dirname(__DIR__,2).'/config/permissions.php');
         $fleetCount=0;
         if ($modules->enabled('vehicles') && SystemHealth::tableExists($this->db,'fleet_deadlines')) {
-            $fleetCount=$this->count("SELECT COUNT(*) FROM fleet_deadlines d
-                JOIN vehicles v ON v.id=d.vehicle_id AND v.organization_id=d.organization_id
-                WHERE d.organization_id=? AND d.closed_on IS NULL AND v.archived=0
-                  AND (d.due_on<=DATE_ADD(CURRENT_DATE(),INTERVAL d.remind_days DAY)
-                       OR d.due_km<=v.odometer_km+d.remind_km)");
+            $fleetCount=(new FleetService($this->db,$this->organizationId,$this->userId))->reminderCount();
         }
         $signals[]=['key'=>'fleet-deadlines','count'=>$fleetCount,'permission'=>'vehicles.read',
             'category'=>'SCADENZE','severity'=>'WARNING','title'=>'Scadenze veicoli',

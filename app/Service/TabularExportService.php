@@ -752,7 +752,12 @@ final class TabularExportService
                 $value = $row[$column['key']] ?? null;
                 $type = $column['type'] ?? 'text';
                 $cell = Coordinate::stringFromColumnIndex($columnIndex + 1) . ($rowIndex + 6);
-                $sheet->setCellValue($cell, $this->spreadsheetValue($value, $type));
+                $cellValue = $this->spreadsheetValue($value, $type);
+                if (is_string($cellValue)) {
+                    $sheet->setCellValueExplicit($cell, $cellValue, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                } else {
+                    $sheet->setCellValue($cell, $cellValue);
+                }
                 if (in_array($type, ['money', 'decimal', 'number'], true)) {
                     $sheet->getStyle($cell)->getNumberFormat()
                         ->setFormatCode($type === 'money' ? '#,##0.00 [$€-it-IT]' : '#,##0.00');
