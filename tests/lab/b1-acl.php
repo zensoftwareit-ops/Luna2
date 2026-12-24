@@ -116,6 +116,14 @@ try {
     };
     $ownerCookie = $login('owner@example.invalid');
     $viewerCookie = $login('viewer@example.invalid');
+    $db->exec("INSERT INTO customers (organization_id,code,business_name) VALUES ($orgA,'QA-B63-ACL','B6.3 Synthetic ACL customer')");
+    [$code,$list] = $request('/r/customers?q=QA-B63-ACL', $viewerCookie);
+    $assert($code === 200 && str_contains($list, 'B6.3 Synthetic ACL customer') && str_contains($list, '/r/customers/export/csv')
+        && !preg_match('~(?:href|action)="/r/customers/(?:create|bulk|\d+/(?:edit|delete))"~', $list)
+        && !str_contains($list, 'data-select-all'), 'B6.3 viewer sees the customer and export, not unavailable write controls');
+    [$code,$list] = $request('/r/customers?q=QA-B63-ACL', $ownerCookie);
+    $assert($code === 200 && str_contains($list, 'href="/r/customers/create"') && str_contains($list, 'action="/r/customers/bulk"')
+        && preg_match('~action="/r/customers/\d+/delete"~', $list) === 1, 'B6.3 owner retains original customer write controls');
     [$code,$bytes] = $request($download($own), $ownerCookie);
     $assert($code === 200 && $bytes === 'public only to A', 'owner receives exactly the verified bytes');
     [$code,$bytes,$location] = $request($download($other), $ownerCookie);

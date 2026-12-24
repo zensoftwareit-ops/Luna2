@@ -112,10 +112,11 @@ final class ResourceController extends BaseController
         $role = (string) (Auth::user()['role'] ?? '');
         $canReviewDuplicates = in_array($slug, ['customers','suppliers'], true) && Env::bool('LUNA_B5_PARTY_REVIEW', true)
             && (new PermissionGate($this->config['permissions']))->allows($role, 'anagraphics.read');
+        $canWrite = $this->canShowRoleAction($this->moduleWriteRoles($module), ($module['feature'] ?? 'resources') . '.write');
 
         $this->view->render('resource/index', compact(
             'slug', 'module', 'rows', 'search', 'filters', 'filterFields', 'sort', 'direction',
-            'dateFrom', 'dateTo', 'perPage', 'page', 'pages', 'total', 'savedViews', 'canReviewDuplicates'
+            'dateFrom', 'dateTo', 'perPage', 'page', 'pages', 'total', 'savedViews', 'canReviewDuplicates', 'canWrite'
         ) + ['title' => $module['title']]);
     }
 
@@ -494,7 +495,12 @@ final class ResourceController extends BaseController
 
     private function requireModuleWriteRole(array $module): void
     {
-        $roles = match ($module['group']) {
+        $this->requireRoles($this->moduleWriteRoles($module));
+    }
+
+    private function moduleWriteRoles(array $module): array
+    {
+        return match ($module['group']) {
             'Contabilità' => ['OWNER', 'ADMIN', 'ACCOUNTANT'],
             'HR' => ['OWNER', 'ADMIN', 'HR'],
             'Vendite e magazzino' => ['OWNER', 'ADMIN', 'SALES', 'WAREHOUSE'],
@@ -502,7 +508,6 @@ final class ResourceController extends BaseController
             'Integrazioni' => ['OWNER', 'ADMIN'],
             default => ['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES'],
         };
-        $this->requireRoles($roles);
     }
 
     private function requireModuleReadRole(array $module): void

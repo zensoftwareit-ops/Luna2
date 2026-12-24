@@ -22,6 +22,19 @@ $modules(false, true);
 [$code, $page] = $request('/operations/rental', $ownerCookie);
 [$vehiclesCode] = $request($root, $ownerCookie);
 $assert($code === 200 && str_contains($page, 'B62-OLD-A') && $vehiclesCode === 403, 'B6.2 legacy rental remains accessible on its old URL with Vehicles off');
+$db->exec("INSERT INTO rental_tickets (organization_id,rental_contract_id,ticket_number,customer_name,opened_at,subject,sla_due_at,assigned_to)
+    VALUES ($orgA,$legacyId,'B63-ACL-TICKET','Synthetic rental A','2031-02-02','Synthetic ACL ticket','2031-02-03',$owner)");
+[$code,$page] = $request('/operations/rental', $viewerCookie);
+$assert($code === 200 && str_contains($page, 'B62-OLD-A') && str_contains($page, 'B63-ACL-TICKET') && str_contains($page, 'ACL Owner')
+    && !preg_match('~(?:href|action)="/(?:operations/rental/(?:automate|contracts/\d+/meter|tickets/\d+/status)|r/rental-(?:contracts|tickets)/create)"~', $page),
+    'B6.3 viewer can read legacy contracts, tickets and assignees without denied actions');
+preg_match('/name="_token" value="([^"]+)"/', $page, $observerCsrf);
+[$meterCode] = $request("/operations/rental/contracts/$legacyId/meter", $viewerCookie, ['_token'=>$observerCsrf[1] ?? '']);
+$assert($meterCode === 403 && $readRental() === $legacy, 'B6.3 direct viewer meter write remains denied with no legacy data change');
+[$code,$page] = $request('/operations/rental', $ownerCookie);
+$assert($code === 200 && str_contains($page, '/operations/rental/automate') && str_contains($page, "/operations/rental/contracts/$legacyId/meter")
+    && preg_match('~action="/operations/rental/tickets/\d+/status"~', $page) === 1,
+    'B6.3 owner retains authorized legacy rental actions');
 $modules(true, false);
 [$code,$vehiclePage] = $request($root, $ownerCookie);
 [$rentalCode] = $request('/operations/rental', $ownerCookie);

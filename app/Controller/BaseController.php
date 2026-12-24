@@ -45,20 +45,33 @@ abstract class BaseController
 
     protected function requireRoles(array $roles): void
     {
+        if ($this->matchesRoles($roles, PermissionGate::currentPermission())) {
+            return;
+        }
+        $this->view->render('error', ['title' => 'Accesso negato', 'message' => 'Il tuo ruolo non consente questa operazione.'], 403);
+    }
+
+    protected function canShowRoleAction(array $roles, string $permission): bool
+    {
+        $gate = new PermissionGate($this->config['permissions'] ?? []);
+        return $this->matchesRoles($roles, $permission)
+            && ($gate->enforcement() !== 'enforce' || $gate->allows((string) (Auth::user()['role'] ?? ''), $permission));
+    }
+
+    private function matchesRoles(array $roles, string $permission): bool
+    {
         $role = (string) (Auth::user()['role'] ?? '');
         if (in_array($role, $roles, true)) {
-            return;
+            return true;
         }
 
         // I profili introdotti dopo i ruoli legacy usano il permesso della route,
         // evitando di doverli aggiungere manualmente a ogni controller esistente.
         if (in_array($role, ['MANAGER', 'OPERATOR'], true)) {
             $gate = new PermissionGate($this->config['permissions'] ?? []);
-            if ($gate->allows($role, PermissionGate::currentPermission())) {
-                return;
-            }
+            return $gate->allows($role, $permission);
         }
-        $this->view->render('error', ['title' => 'Accesso negato', 'message' => 'Il tuo ruolo non consente questa operazione.'], 403);
+        return false;
     }
 
     protected function requirePermission(string $permission): void

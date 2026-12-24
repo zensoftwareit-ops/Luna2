@@ -34,7 +34,7 @@ $exportQuery = http_build_query(array_filter([
     </div>
     <div class="inline-actions">
         <?php if (!empty($canReviewDuplicates)): ?><a class="button ghost" href="/r/<?= View::e($slug) ?>/review-duplicates"><?= View::icon('search') ?> Verifica duplicati</a><?php endif; ?>
-        <a class="button primary" href="/r/<?= View::e($slug) ?>/create"><?= View::icon('plus') ?> Nuovo <?= View::e(mb_strtolower($module['singular'])) ?></a>
+        <?php if ($canWrite): ?><a class="button primary" href="/r/<?= View::e($slug) ?>/create"><?= View::icon('plus') ?> Nuovo <?= View::e(mb_strtolower($module['singular'])) ?></a><?php endif; ?>
     </div>
 </section>
 
@@ -104,6 +104,7 @@ $exportQuery = http_build_query(array_filter([
 <?php endif; ?>
 
 <div class="collection-actions">
+    <?php if ($canWrite): ?>
     <section class="luna-bulk-bar" aria-label="Operazioni massive">
     <p class="luna-note">Seleziona le righe di questa pagina oppure esporta tutti i risultati dai filtri applicati.</p>
     <form id="bulk-form" method="post" action="/r/<?= View::e($slug) ?>/bulk" class="bulk-form" data-bulk-confirm>
@@ -118,6 +119,7 @@ $exportQuery = http_build_query(array_filter([
         <button class="button ghost compact-button" type="button" data-selection-clear hidden>Azzera selezione</button>
     </form>
     </section>
+    <?php endif; ?>
     <details class="save-view-control">
         <summary class="button ghost">Salva vista</summary>
         <form method="post" action="/workspace/views">
@@ -137,7 +139,7 @@ $exportQuery = http_build_query(array_filter([
         <table class="selectable-table">
             <thead>
             <tr>
-                <th class="selection-column"><input type="checkbox" data-select-all aria-label="Seleziona tutti i record visibili"></th>
+                <?php if ($canWrite): ?><th class="selection-column"><input type="checkbox" data-select-all aria-label="Seleziona tutti i record visibili"></th><?php endif; ?>
                 <?php foreach ($module['columns'] as $column): ?>
                     <?php $nextDirection = $sort === $column && $direction === 'ASC' ? 'DESC' : 'ASC'; ?>
                     <th>
@@ -147,13 +149,13 @@ $exportQuery = http_build_query(array_filter([
                         </a>
                     </th>
                 <?php endforeach; ?>
-                <th class="actions-column">Azioni</th>
+                <?php if ($canWrite): ?><th class="actions-column">Azioni</th><?php endif; ?>
             </tr>
             </thead>
             <tbody>
             <?php foreach ($rows as $row): ?>
                 <tr>
-                    <td class="selection-column"><input form="bulk-form" type="checkbox" name="ids[]" value="<?= (int) $row['id'] ?>" data-row-select aria-label="Seleziona record <?= (int) $row['id'] ?>"></td>
+                    <?php if ($canWrite): ?><td class="selection-column"><input form="bulk-form" type="checkbox" name="ids[]" value="<?= (int) $row['id'] ?>" data-row-select aria-label="Seleziona record <?= (int) $row['id'] ?>"></td><?php endif; ?>
                     <?php foreach ($module['columns'] as $index => $column): ?>
                         <?php $field = $module['fields'][$column] ?? []; $value = $row[$column] ?? null; ?>
                         <td class="<?= $index === 0 ? 'primary-cell' : '' ?>" data-label="<?= View::e($field['label'] ?? ucfirst(str_replace('_', ' ', $column))) ?>">
@@ -163,15 +165,15 @@ $exportQuery = http_build_query(array_filter([
                             <?php else: ?><?= View::e($value ?? '—') ?><?php endif; ?>
                         </td>
                     <?php endforeach; ?>
-                    <td class="row-actions">
+                    <?php if ($canWrite): ?><td class="row-actions">
                         <a class="table-action" href="/r/<?= View::e($slug) ?>/<?= (int) $row['id'] ?>/edit">Modifica</a>
                         <form method="post" action="/r/<?= View::e($slug) ?>/<?= (int) $row['id'] ?>/delete" data-confirm="Eliminare definitivamente il record?">
                             <input type="hidden" name="_token" value="<?= $token ?>"><button class="table-action danger-text" type="submit">Elimina</button>
                         </form>
-                    </td>
+                    </td><?php endif; ?>
                 </tr>
             <?php endforeach; ?>
-            <?php if (!$rows): ?><tr><td colspan="<?= count($module['columns']) + 2 ?>"><div class="table-empty"><span><?= View::icon('search') ?></span><strong>Nessun risultato</strong><small>Modifica i filtri o inserisci il primo record.</small></div></td></tr><?php endif; ?>
+            <?php if (!$rows): ?><tr><td colspan="<?= count($module['columns']) + ($canWrite ? 2 : 0) ?>"><div class="table-empty"><span><?= View::icon('search') ?></span><strong>Nessun risultato</strong><small><?= $canWrite ? 'Modifica i filtri o inserisci il primo record.' : 'Modifica i filtri per cercare altri record.' ?></small></div></td></tr><?php endif; ?>
             </tbody>
         </table>
     </div>
