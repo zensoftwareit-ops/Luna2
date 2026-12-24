@@ -2,6 +2,8 @@
 
 Usare una sottoscrizione Linux/Plesk di laboratorio con database, storage, sessione e configurazione distinti. Applicare prima i blocchi di rete e recapito MTA, lasciare spenti i cron e puntare la radice web alla sola directory public. Seguire la [guida al laboratorio](COLLAUDO_MACRO_PLESK.md). Non copiare token, certificati o dati reali.
 
+Su una demo già installata, fermarsi al preflight in sola lettura finché Ops non può confermare per quella sottoscrizione: database e account confinati allo schema sintetico, storage e sessioni FPM distinti, radice web su `public`, accesso limitato ai collaudatori, cron/worker fermi, blocco egress e blocco del recapito SMTP/MTA. Verificare che non siano configurate credenziali di posta reale; per il collaudo delle code usare soltanto un simulatore isolato. Se la shell è confinata e non espone PHP o i cron, acquisire la versione CLI/FPM e lo stato delle attività dalla sola sottoscrizione in Plesk, senza chiedere accesso amministrativo al server. Un nome di schema o di cookie dedicato non prova da solo l’isolamento.
+
 1. Verificare lo SHA-256 dello ZIP ed estrarlo in una directory distinta. Preservare la baseline. A installazione nuova inizializzare chiave e storage secondo la guida; in upgrade conservare chiave, identità, storage e schema della **copia**.
 2. Controllare il database di destinazione e lanciare il migratore con il PHP del sito, come utente della sottoscrizione:
 
@@ -10,7 +12,7 @@ Usare una sottoscrizione Linux/Plesk di laboratorio con database, storage, sessi
    ```
 
    Dal tag stabile `8123ee2` si applicano 040–043; da B6 `e5dee69` e B6.1 `45427d1` si applicano 042 e 043; da 6.12.0 `5d4c5c6` solo 043. Su schema nuovo si applicano tutte le 43 migrazioni. Ripetendo il comando non si devono applicare nuove migrazioni. Non eseguire file SQL singoli.
-3. Eseguire i controlli seguenti con profili distinti. Annotare release, runtime, moduli, dataset, atteso, ottenuto e durata, senza dati o credenziali reali.
+3. Eseguire i controlli seguenti con profili distinti. Partire da due aziende sintetiche e due sessioni browser separate (titolare e sola lettura). Annotare release, runtime, moduli, dataset, atteso, ottenuto e durata, senza dati o credenziali reali. Su una demo già al candidato, verificare prima lo stato delle migrazioni: le prove distruttive di installazione, upgrade e ripristino vanno eseguite su copie distinte, non sovrascrivendo la demo.
 
 | Area | Percorso e prova minima |
 |---|---|
