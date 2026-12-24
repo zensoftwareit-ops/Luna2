@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Luna\Service\DocumentWorkflowService;
 use Luna\Service\RecoveryCheckpoint;
 use Luna\Service\VehicleService;
+use Luna\Service\FleetService;
 
 if (PHP_SAPI !== 'cli' || $argc < 4 || !preg_match('/\Aluna-stable-verify-[a-f0-9]{32}\z/', basename($argv[1]))) { exit(2); }
 [$script, $temp, $bin] = $argv;
@@ -82,6 +83,15 @@ foreach (array_slice($argv,3) as $index => $prior) {
         $db->query("SELECT * FROM `$table` WHERE organization_id=$org ORDER BY id")->fetchAll(),
         ['rental_contracts','rental_deadlines','rental_meter_readings','rental_tickets','rental_ticket_events','rental_invoice_links']);
     $legacyBefore = $legacy();
+    $previousVehicle = null;
+    if (count($applied)>=42) {
+        $db->exec("INSERT INTO vehicles (organization_id,plate,make,model,odometer_km,created_by,updated_by)
+            VALUES ($org,'BASE42','Marca sintetica','Originale',12800,$owner,$owner)");
+        $previousVehicle=(int)$db->lastInsertId();
+        $db->exec("INSERT INTO vehicle_rental_links (organization_id,vehicle_id,rental_contract_id,linked_by) VALUES ($org,$previousVehicle,$rental,$owner)");
+        $db->exec("INSERT INTO vehicle_tasks (organization_id,vehicle_id,kind,title,due_date,created_by)
+            VALUES($org,$previousVehicle,'MAINTENANCE','Storico 042','2034-02-01',$owner)");
+    }
     $instance = $identity($db);
     if (count($applied) >= 40) {
         $db->exec("INSERT INTO release_acknowledgements (user_id,release_id,seen_at) VALUES ($owner,'luna-000002','2034-01-01 09:00:00')");
@@ -104,11 +114,23 @@ foreach (array_slice($argv,3) as $index => $prior) {
     echo 'B6_UPGRADE ', json_encode(['from'=>count($applied),'applied'=>$delta,'elapsed_ms'=>$duration], JSON_THROW_ON_ERROR), PHP_EOL;
     $vehicleService = class_exists(VehicleService::class) ? new VehicleService($db,$org,$owner) : null;
     if ($vehicleService !== null) {
-        $assert($legacy() === $legacyBefore && $vehicleService->listing('', false, 1) === [],
+        $vehicles=$vehicleService->listing('',false,1);
+        $assert($legacy() === $legacyBefore && array_column($vehicles,'plate') === ($previousVehicle===null?[]:['BASE42']),
             'B6.2 legacy rental data unchanged; upgrade does not auto-create or auto-link vehicles');
+        if ($previousVehicle!==null) {
+            $assert($vehicleService->detail($previousVehicle)['tasks'][0]['title']==='Storico 042'
+                && $vehicleService->rentals($previousVehicle)['linked'][0]['contract_number']==='LEGACY-UPGRADE',
+                'B6.2 extension preserves the existing 042 vehicle, task and explicit legacy link');
+        }
         $vehicleId = $vehicleService->save(null, ['plate'=>'TEST62','make'=>'Lab','model'=>'Upgrade']);
         $attachmentBytes = "%PDF-1.4\n% synthetic migration attachment\n%%EOF\n";
         $attachment = $vehicleService->addDocument($vehicleId, 'Test backup', $attachmentBytes);
+    }
+    if (isset($vehicleId) && class_exists(FleetService::class)) {
+        $fleet=new FleetService($db,$org,$owner);
+        $activity=$fleet->createSlot($vehicleId,false,['kind'=>'SERVICE','label'=>'Intervento dopo 043',
+            'starts_at'=>'2037-01-19T10:00','ends_at'=>'2037-01-19T12:00']);
+        $fleet->addDeadline($vehicleId,['category'=>'SERVICE','label'=>'Scadenza ripristino','due_km'=>'60000']);
     }
     $workflow = new DocumentWorkflowService($db,$org,$owner);
     $plan = $workflow->preview($source,'SALES_INVOICE',[$line=>4],'2034-01-11',null);
@@ -135,6 +157,12 @@ foreach (array_slice($argv,3) as $index => $prior) {
     if ($vehicleService !== null) {
         $assert((new VehicleService($restored,$org,$owner))->document($vehicleId,$attachment)['file_bytes'] === $attachmentBytes,
             'B6.2 binary vehicle attachment survives real SQL dump and restore');
+    }
+    if (isset($activity)) {
+        $restoredFleet=new FleetService($restored,$org,$owner);
+        $assert($restoredFleet->slot($activity,false)['label']==='Intervento dopo 043'
+            && (int)$restoredFleet->deadlines($vehicleId)[0]['due_km']===60000,
+            'Fleet agenda and km-only deadline survive the post-043 backup and restore');
     }
     $replayWorkflow = new DocumentWorkflowService($restored,$org,$owner);
     $assert($replayWorkflow->convert($source,'SALES_INVOICE',[$line=>4],'2034-01-11',null,$key,$plan['hash'],$wasReplay) === $draft && $wasReplay,

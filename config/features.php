@@ -117,7 +117,7 @@ return [
         'label' => 'Veicoli',
         'description' => 'Anagrafica, documenti, revisione OCR, scadenze e manutenzioni.',
         'icon' => 'car',
-        'required_tables' => ['vehicles', 'vehicle_documents', 'vehicle_ocr_reviews', 'vehicle_tasks', 'vehicle_rental_links'],
+        'required_tables' => ['vehicles', 'vehicle_documents', 'vehicle_ocr_reviews', 'vehicle_tasks', 'vehicle_rental_links', 'fleet_agenda', 'fleet_profiles', 'fleet_deadlines', 'fleet_history'],
         'default' => false,
     ],
     'rental' => [

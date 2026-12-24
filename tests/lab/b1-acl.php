@@ -59,6 +59,7 @@ $httpEnv = array_replace(getenv(), [
     'APP_ENV'=>'local','APP_DEBUG'=>'false','APP_URL'=>"http://127.0.0.1:$port",
     'LUNA_AUTHORIZATION_ENFORCEMENT'=>'enforce','LUNA_LICENSE_ENFORCEMENT'=>'enforce',
     'LUNA_LICENSE_API_URL'=>'https://licensing-retired.example.invalid','SDI_DRIVER'=>'manual',
+    'LUNA_VEHICLE_TESSERACT'=>'','LUNA_VEHICLE_PDFTOPPM'=>'',
     'LUNA_FIXTURE_WEBHOOK'=>$secret,
 ]);
 $proc = proc_open($options, [
@@ -182,6 +183,7 @@ try {
     $runtimeManifest = file_get_contents($runtimePath);
     $catalog = json_decode($runtimeManifest, true, 12, JSON_THROW_ON_ERROR);
     $db->exec("INSERT INTO module_settings (organization_id,module_key,enabled) VALUES ($orgA,'accounting',1) ON DUPLICATE KEY UPDATE enabled=1");
+    $db->exec("INSERT INTO module_settings (organization_id,module_key,enabled) VALUES ($orgA,'vehicles',1) ON DUPLICATE KEY UPDATE enabled=1");
     [$code, $currentNotes] = $request($notes . '/pending', $ownerCookie);
     $assert($code === 200 && (json_decode($currentNotes, true)['releases'][0]['release_id'] ?? null) === $catalog['current_release'],
         'L29 packaged release is offered first for an authorized user');
@@ -254,6 +256,7 @@ try {
     }
     if (getenv('LUNA_B6_PERF') === '1') { require __DIR__ . '/b6-performance.php'; }
     require __DIR__ . '/b62-vehicles-http.php';
+    require __DIR__ . '/b62-fleet-http.php';
 } finally {
     if (isset($runtimeManifest) && is_string($runtimeManifest)) {
         file_put_contents($runtimePath, $runtimeManifest);

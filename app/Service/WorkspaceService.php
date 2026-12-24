@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Luna\Service;
 
+use Luna\Core\ModuleManager;
+use Luna\Core\PermissionGate;
+use Luna\Core\SystemHealth;
 use PDO;
 use Throwable;
 
@@ -143,9 +146,10 @@ final class WorkspaceService
 
     public function refreshOperationalNotifications(): int
     {
-        $users = $this->db->prepare('SELECT id FROM users WHERE organization_id = ? AND active = 1');
+        $users = $this->db->prepare('SELECT id, role FROM users WHERE organization_id = ? AND active = 1');
         $users->execute([$this->organizationId]);
-        $userIds = array_map('intval', $users->fetchAll(PDO::FETCH_COLUMN));
+        $roles = $users->fetchAll(PDO::FETCH_KEY_PAIR);
+        $userIds = array_map('intval',array_keys($roles));
         if ($userIds === []) {
             return 0;
         }
@@ -194,6 +198,19 @@ final class WorkspaceService
                 'message' => '%d ticket hanno superato il tempo di risposta.', 'url' => '/operations/rental',
             ],
         ];
+        $modules=new ModuleManager($this->db,require dirname(__DIR__,2).'/config/features.php',$this->organizationId);
+        $permissions=new PermissionGate(require dirname(__DIR__,2).'/config/permissions.php');
+        $fleetCount=0;
+        if ($modules->enabled('vehicles') && SystemHealth::tableExists($this->db,'fleet_deadlines')) {
+            $fleetCount=$this->count("SELECT COUNT(*) FROM fleet_deadlines d
+                JOIN vehicles v ON v.id=d.vehicle_id AND v.organization_id=d.organization_id
+                WHERE d.organization_id=? AND d.closed_on IS NULL AND v.archived=0
+                  AND (d.due_on<=DATE_ADD(CURRENT_DATE(),INTERVAL d.remind_days DAY)
+                       OR d.due_km<=v.odometer_km+d.remind_km)");
+        }
+        $signals[]=['key'=>'fleet-deadlines','count'=>$fleetCount,'permission'=>'vehicles.read',
+            'category'=>'SCADENZE','severity'=>'WARNING','title'=>'Scadenze veicoli',
+            'message'=>'%d scadenze veicoli sono da gestire o in promemoria.','url'=>'/operations/vehicles/calendar#scadenze'];
 
         $upsert = $this->db->prepare(
             'INSERT INTO workspace_notifications
@@ -211,7 +228,7 @@ final class WorkspaceService
         foreach ($signals as $signal) {
             foreach ($userIds as $userId) {
                 $key = $signal['key'] . ':user:' . $userId;
-                if ($signal['count'] <= 0) {
+                if ($signal['count'] <= 0 || (isset($signal['permission']) && !$permissions->allows((string)$roles[$userId],$signal['permission']))) {
                     $expire->execute([$this->organizationId, $key]);
                     continue;
                 }

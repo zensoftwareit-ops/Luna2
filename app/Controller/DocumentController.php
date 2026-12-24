@@ -14,6 +14,7 @@ use Luna\Core\View;
 use Luna\Service\AccountingService;
 use Luna\Service\EinvoiceService;
 use Luna\Service\FatturaPaService;
+use Luna\Service\FleetService;
 use Luna\Service\PartyAutomationService;
 use Luna\Service\ReceivablesService;
 use Luna\Service\DocumentNumberService;
@@ -129,6 +130,14 @@ final class DocumentController extends BaseController
     {
         $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES']);
         $definition = $this->type($type);
+        $fleetContext = null;
+        if (isset($_GET['fleet_slot'])) {
+            $fleet = $this->authorizeFleetSales($definition);
+            try { $fleetContext = $fleet->salesContext((int)$_GET['fleet_slot'],$definition['code']==='QUOTE'?'QUOTE':'INVOICE',$_GET); }
+            catch (InvalidArgumentException $exception) {
+                $this->redirect('/operations/rental/planning',$exception->getMessage(),'error');
+            }
+        }
         $table = $definition['counterparty'] === 'customer' ? 'customers' : 'suppliers';
         $statement = $this->db->prepare("SELECT id, code, business_name, vat_number, payment_terms, payment_days, payment_month_end,
             payment_method_code, iban, bank_name, bank_abi, bank_cab" . ($table === 'suppliers' ? ", withholding_enabled, withholding_type, withholding_rate, withholding_taxable_percent, withholding_cause" : "") . "
@@ -151,22 +160,26 @@ final class DocumentController extends BaseController
             'currency' => 'EUR', 'fatturapa_type' => $definition['code'] === 'CREDIT_NOTE' ? 'TD04' : 'TD01',
             'vat_collectability' => 'I', 'payment_method_code' => 'MP05',
         ];
-        $this->view->render('documents/form', compact('type', 'definition', 'document', 'counterparties', 'products', 'vatCodes', 'organizationFiscal') + ['title' => 'Nuovo ' . $definition['singular']]);
+        $this->view->render('documents/form', compact('type', 'definition', 'document', 'counterparties', 'products', 'vatCodes', 'organizationFiscal','fleetContext') + ['title' => 'Nuovo ' . $definition['singular']]);
     }
 
     public function save(string $type): never
     {
         $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES']);
         $definition = $this->type($type);
+        $fleet = isset($_POST['fleet_slot']) ? $this->authorizeFleetSales($definition) : null;
+        $fleetId = $fleet ? (int)$_POST['fleet_slot'] : 0;
+        $context = null;
+        $return = $fleet ? '/operations/rental/planning/'.max(0,$fleetId) : '/documents/'.$type.'/create';
         $counterpartyId = (int) ($_POST['counterparty_id'] ?? 0);
         $counterparty = $this->counterparty($definition['counterparty'], $counterpartyId);
         if (!$counterparty) {
-            $this->redirect('/documents/' . $type . '/create', 'Seleziona una controparte valida.', 'error');
+            $this->redirect($return, 'Seleziona una controparte valida.', 'error');
         }
 
         $lines = $this->normalizeLines($_POST['lines'] ?? [], $definition['code']);
         if ($lines === []) {
-            $this->redirect('/documents/' . $type . '/create', 'Inserisci almeno una riga valida.', 'error');
+            $this->redirect($return, 'Inserisci almeno una riga valida.', 'error');
         }
         $taxable = round(array_sum(array_column($lines, 'taxable_amount')), 2);
         $vat = round(array_sum(array_column($lines, 'vat_amount')), 2);
@@ -178,6 +191,12 @@ final class DocumentController extends BaseController
 
         $this->db->beginTransaction();
         try {
+            if ($fleet) {
+                $context=$fleet->salesContext($fleetId,$definition['code']==='QUOTE'?'QUOTE':'INVOICE',$_POST,true);
+                if ($counterpartyId !== (int)$context['slot']['customer_id']) {
+                    throw new InvalidArgumentException('Il cliente deve coincidere con quello della pratica di noleggio.');
+                }
+            }
             $date = (string) ($_POST['document_date'] ?? date('Y-m-d'));
             $dueDate = PartyAutomationService::dueDate($date, $counterparty);
             $paymentMethod = trim((string) ($_POST['payment_method_code'] ?? '')) ?: ($counterparty['payment_method_code'] ?: 'MP05');
@@ -223,6 +242,7 @@ final class DocumentController extends BaseController
                     $line['deductible_percent'], $line['purchase_classification'], 0, $line['vat_amount'], $line['total_amount'],
                 ]);
             }
+            if ($context) { $fleet->attachSales($context,$documentId); }
             $this->db->commit();
             $this->audit('CREATE', 'documents', $documentId, ['type' => $definition['code'], 'number' => $number, 'total' => $total]);
             $this->redirect("/documents/{$type}/{$documentId}", $definition['singular'] . ' creato correttamente.');
@@ -230,8 +250,22 @@ final class DocumentController extends BaseController
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
             }
+            if ($fleet && $exception instanceof InvalidArgumentException) {
+                $this->redirect($return,$exception->getMessage(),'error');
+            }
             throw $exception;
         }
+    }
+
+    private function authorizeFleetSales(array $definition): FleetService
+    {
+        $this->requireFeature('rental');
+        $this->requirePermission('rental.write');
+        $this->requirePermission('sales.write');
+        if (!in_array($definition['code'],['QUOTE','SALES_INVOICE'],true) || !SystemHealth::tableExists($this->db,'fleet_sales_links')) {
+            $this->redirect('/operations/rental/planning','Tipo documento o schema non disponibile per il noleggio.','error');
+        }
+        return new FleetService($this->db,Auth::organizationId(),Auth::id());
     }
 
     public function view(string $type, string $id): never

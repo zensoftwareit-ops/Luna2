@@ -8,6 +8,8 @@ use InvalidArgumentException;
 use Luna\Core\Auth;
 use Luna\Core\Env;
 use Luna\Core\PermissionGate;
+use Luna\Core\SystemHealth;
+use Luna\Service\FleetService;
 use Luna\Service\PartyAutomationService;
 use Luna\Service\PartyReviewService;
 use Luna\Service\TabularExportService;
@@ -215,7 +217,12 @@ final class ResourceController extends BaseController
             $this->redirect($id ? "/r/{$slug}/{$id}/edit" : "/r/{$slug}/create");
         }
 
+        $fleetLock = $slug === 'rental-contracts' && SystemHealth::tableExists($this->db,'fleet_agenda');
         try {
+        if ($fleetLock) {
+            $this->db->beginTransaction();
+            (new FleetService($this->db,Auth::organizationId(),Auth::id()))->legacyWrite($id,$values);
+        }
         if ($id) {
             $sets = [];
             foreach (array_keys($values) as $field) {
@@ -239,8 +246,15 @@ final class ResourceController extends BaseController
             $id = (int) $this->db->lastInsertId();
             $action = 'CREATE';
         }
-        } catch (PDOException $exception) {
-            if (str_contains(strtolower($exception->getMessage()), 'duplicate')) {
+        if ($fleetLock) { $this->db->commit(); }
+        } catch (InvalidArgumentException $exception) {
+            if ($fleetLock && $this->db->inTransaction()) { $this->db->rollBack(); }
+            $_SESSION['form_errors'] = [$exception->getMessage()];
+            $_SESSION['form_old'] = $values + ['id' => $id];
+            $this->redirect($id ? "/r/{$slug}/{$id}/edit" : "/r/{$slug}/create");
+        } catch (\Throwable $exception) {
+            if ($fleetLock && $this->db->inTransaction()) { $this->db->rollBack(); }
+            if ($exception instanceof PDOException && str_contains(strtolower($exception->getMessage()), 'duplicate')) {
                 $_SESSION['form_errors'] = ['Codice o Partita IVA già presenti: apri l’anagrafica esistente invece di crearne una nuova.'];
                 $_SESSION['form_old'] = $values + ['id' => $id];
                 $this->redirect($id ? "/r/{$slug}/{$id}/edit" : "/r/{$slug}/create");

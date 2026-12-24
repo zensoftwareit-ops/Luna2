@@ -79,8 +79,9 @@ $stage = static function (string $text) use ($request, $path, &$ownerCookie, $no
 };
 $first = $stage("TARGA: BB123CD\nMODELLO: Da correggere\nKM: 50100\nAltro: non archiviare");
 $second = $stage("TARGA: CC123CD\nMARCA: Riga uno\nMARCA: Riga due");
+$secondProposal=json_decode($db->query("SELECT proposed_json FROM vehicle_ocr_reviews WHERE id=$second")->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
 $assert($first > 0 && $second > $first && $plate() === 'OLD20'
-    && $db->query("SELECT proposed_json FROM vehicle_ocr_reviews WHERE id=$second")->fetchColumn() === '{"plate":"CC123CD"}',
+    && $secondProposal['plate'] === 'CC123CD' && !isset($secondProposal['make']) && isset($secondProposal['_warnings']['make']),
     'B6.2 OCR staging alters no vehicle and ambiguous fields are not proposed');
 $corrected = array_replace($data, ['plate'=>'BB123CE','model'=>'Corretto','odometer_km'=>'50100','decision'=>'apply','_token'=>$nonceToken]);
 $request($path . "/ocr/$first", $ownerCookie, $corrected);

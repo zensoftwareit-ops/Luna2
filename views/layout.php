@@ -42,8 +42,9 @@ $showReleasePrompt = $showHelp && ($status ?? 200) === 200 && ($_SERVER['REQUEST
     <meta name="theme-color" content="#0b1220">
     <title><?= View::e($title) ?> · Luna2</title>
     <link rel="stylesheet" href="/assets/app.css?v=6.8.1">
-    <script src="/assets/app.js?v=6.9.0" defer></script>
+    <script src="/assets/app.js?v=6.13.0" defer></script>
     <link rel="stylesheet" href="/assets/workspace-b3.css?v=1">
+    <link rel="stylesheet" href="/assets/fleet.css?v=2">
     <script src="/assets/workspace-b3.js?v=1" defer></script>
 </head>
 <body>
@@ -145,11 +146,14 @@ $showReleasePrompt = $showHelp && ($status ?? 200) === 200 && ($_SERVER['REQUEST
                     <summary><?= View::icon('car') ?><span>Veicoli</span><?= View::icon('chevron', 'nav-chevron') ?></summary>
                     <div class="nav-children">
                         <a class="<?= $active('/operations/vehicles') ?>" href="/operations/vehicles">Anagrafica veicoli</a>
+                        <a class="<?= $active('/operations/vehicles/calendar') ?>" href="/operations/vehicles/calendar">Agenda e scadenze</a>
+                        <?php if ($enabled('rental') && $can('rental.read')): ?><a class="<?= $active('/operations/rental/planning') ?>" href="/operations/rental/planning">Prenotazioni noleggio</a><?php endif; ?>
                         <?php if ($enabled('rental') && $can('rental.read')): ?><a class="<?= $active('/operations/rental') ?>" href="/operations/rental">Noleggio e ticket</a><?php endif; ?>
                     </div>
                 </details>
             <?php elseif ($enabled('rental')): ?>
                 <a class="nav-link<?= $active('/operations/rental') ?>" href="/operations/rental"><?= View::icon('car') ?><span>Noleggio e ticket</span></a>
+                <?php if ($can('rental.read')): ?><a class="nav-link<?= $active('/operations/rental/planning') ?>" href="/operations/rental/planning"><?= View::icon('calendar') ?><span>Prenotazioni noleggio</span></a><?php endif; ?>
             <?php endif; ?>
             <?php if ($enabled('communications')): ?><a class="nav-link<?= $active('/operations/communications') ?>" href="/operations/communications"><?= View::icon('receipt') ?><span>Comunicazioni</span></a><?php endif; ?>
             <?php if ($enabled('management_reports')): ?><a class="nav-link<?= $active('/reports/management') ?>" href="/reports/management"><?= View::icon('download') ?><span>Report direzionali</span></a><?php endif; ?>

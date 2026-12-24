@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "release_id": "luna-000006",
+  "display_version": "6.13.0",
+  "release_order": 6,
+  "published_on": "2026-12-24",
+  "entries": [
+    {"entry_id":"agenda-flotta","category":"feature","title":"Veicoli: agenda, rinnovi e storico","summary":"Assegna i veicoli, organizza gli interventi, registra costi e rinnovi. Con l’OCR locale configurato puoi proporre i dati della carta di circolazione e correggerli prima di salvarli.","audience":{"module":"vehicles","permission":"vehicles.read"},"links":[{"kind":"feature","target":"vehicles","label":"Vai a Veicoli"}]},
+    {"entry_id":"prenotazioni","category":"feature","title":"Prenotazioni e riconsegne del Noleggio","summary":"Preventivi, disponibilità e verbali di consegna condividono la stessa agenda. I nuovi documenti commerciali si preparano nell’editor di Luna, senza invii automatici.","audience":{"module":"rental","permission":"rental.read"},"links":[{"kind":"feature","target":"fleet-rental","label":"Vai alle prenotazioni"}]}
+  ]
+}

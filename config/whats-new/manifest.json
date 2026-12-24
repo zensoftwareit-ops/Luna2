@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "app_version": "6.12.0-php",
+  "app_version": "6.13.0-php",
   "first_announcement_order": 1,
-  "current_release": "luna-000005",
-  "releases": ["luna-000001", "luna-000002", "luna-000003", "luna-000004", "luna-000005"]
+  "current_release": "luna-000006",
+  "releases": ["luna-000001", "luna-000002", "luna-000003", "luna-000004", "luna-000005", "luna-000006"]
 }

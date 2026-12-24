@@ -145,6 +145,11 @@
         input.name = `lines[${index}][${input.dataset.field}]`;
       });
       const product = row.querySelector('[data-product-select]');
+      if (index === 0 && documentForm.dataset.fleetDescription) {
+        row.querySelector('[data-field="description"]').value = documentForm.dataset.fleetDescription;
+        row.querySelector('[data-field="unit_price"]').value = documentForm.dataset.fleetAmount || '0';
+        row.querySelector('[data-field="vat_rate"]').value = '';
+      }
       const vatArticle = row.querySelector('[data-field="vat_code"]');
       const applyVatArticle = () => {
         if (!vatArticle) return;

@@ -6,6 +6,7 @@ namespace Luna\Service;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use Luna\Core\SystemHealth;
 use PDO;
 use PDOException;
 use RuntimeException;
@@ -73,11 +74,15 @@ final class VehicleService
                     VALUES (?,?,?,?,?,?,?,?,?)', [$this->org, ...array_values($fields), $this->actor, $this->actor]);
                 return (int) $this->db->lastInsertId();
             }
+            $fleet = $this->fleet();
+            $fleet?->lockOrganization();
             $vehicle = $this->vehicle($id, true);
             if ((int) ($data['revision'] ?? 0) !== (int) $vehicle['revision']) {
                 throw new InvalidArgumentException('La scheda è stata modificata. Riaprila prima di salvare.');
             }
+            $fleet?->assertVehicleChange($vehicle,$fields['plate'],!empty($data['archived']));
             $this->updateVehicle($id, $fields, !empty($data['archived']));
+            $fleet?->noteVehicleUpdate($vehicle,$fields,!empty($data['archived']),'MANUAL');
             return $id;
         });
     }
@@ -122,24 +127,10 @@ final class VehicleService
         return $file;
     }
 
-    public function stageOcr(int $id, int $document, string $text): int
+    public function stageOcr(int $id, int $document, string $text,bool $local = false): int
     {
-        if ($text === '' || strlen($text) > 16000) {
-            throw new InvalidArgumentException('Incolla il testo OCR esterno (massimo 16 KB).');
-        }
-        $keys = ['TARGA' => 'plate', 'TELAIO' => 'vin', 'MARCA' => 'make', 'MODELLO' => 'model', 'IMMATRICOLAZIONE' => 'registration_date', 'KM' => 'odometer_km'];
-        $found = $duplicates = [];
-        foreach (preg_split('/\R/u', $text) ?: [] as $line) {
-            if (preg_match('/^\s*(TARGA|TELAIO|MARCA|MODELLO|IMMATRICOLAZIONE|KM)\s*[:=]\s*(.+)$/iuD', $line, $match)) {
-                $field = $keys[strtoupper($match[1])];
-                if (isset($found[$field])) { $duplicates[$field] = true; }
-                $found[$field] = mb_substr(trim($match[2]), 0, 100);
-            }
-        }
-        $found = array_diff_key($found, $duplicates);
-        if ($found === []) {
-            throw new InvalidArgumentException('Nessun campo univoco riconosciuto. Usa righe come TARGA: AB123CD o MARCA: Esempio.');
-        }
+        $proposal=VehicleOcr::proposal($text);
+        $found=$proposal['fields']+['_warnings'=>$proposal['warnings'],'_source'=>$local?'LOCAL':'EXTERNAL_TEXT'];
         return $this->transaction(function () use ($id, $document, $found): int {
             $vehicle = $this->activeVehicle($id);
             $exists = $this->execute('SELECT id FROM vehicle_documents WHERE organization_id=? AND vehicle_id=? AND id=?', [$this->org, $id, $document]);
@@ -160,6 +151,8 @@ final class VehicleService
     public function reviewOcr(int $id, int $review, bool $apply, array $data): void
     {
         $this->transaction(function () use ($id, $review, $apply, $data): void {
+            $fleet=$this->fleet();
+            $fleet?->lockOrganization();
             $vehicle = $apply ? $this->activeVehicle($id) : $this->vehicle($id, true);
             $row = $this->execute('SELECT base_revision,status FROM vehicle_ocr_reviews
                 WHERE organization_id=? AND vehicle_id=? AND id=? FOR UPDATE', [$this->org, $id, $review])->fetch();
@@ -172,7 +165,12 @@ final class VehicleService
                     throw new InvalidArgumentException('La scheda veicolo è cambiata. Scarta la bozza e ricrea la proposta sullo stato corrente.');
                 }
                 $fields = $this->vehicleFields($data);
+                $fleet?->assertVehicleChange($vehicle,$fields['plate'],false);
                 $this->updateVehicle($id, $fields, false);
+                $fleet?->noteVehicleUpdate($vehicle,$fields,false,'OCR_REVIEW');
+                if ($fleet && is_array($data['registry'] ?? null)) {
+                    $fields['registry']=$fleet->mergeRegistryFromOcr($id,$data['registry']);
+                }
             }
             $this->execute('UPDATE vehicle_ocr_reviews SET status=?,reviewed_json=?,reviewed_by=?,reviewed_at=NOW()
                 WHERE organization_id=? AND vehicle_id=? AND id=?',
@@ -217,6 +215,7 @@ final class VehicleService
     public function linkRental(int $id, int $contract): void
     {
         $this->transaction(function () use ($id, $contract): void {
+            $this->fleet()?->checkLegacyLink($id,$contract);
             $this->activeVehicle($id);
             $result = $this->execute('INSERT INTO vehicle_rental_links (organization_id,vehicle_id,rental_contract_id,linked_by)
                 SELECT organization_id,?,id,? FROM rental_contracts WHERE organization_id=? AND id=?',
@@ -225,6 +224,12 @@ final class VehicleService
                 throw new InvalidArgumentException('Contratto non trovato in questa azienda.');
             }
         });
+    }
+
+    private function fleet(): ?FleetService
+    {
+        return SystemHealth::tableExists($this->db,'fleet_history') && SystemHealth::tableExists($this->db,'fleet_agenda')
+            ? new FleetService($this->db,$this->org,$this->actor) : null;
     }
 
     private function vehicle(int $id, bool $lock = false): array
@@ -309,13 +314,14 @@ final class VehicleService
 
     private function transaction(callable $action): mixed
     {
-        $this->db->beginTransaction();
+        $owns = !$this->db->inTransaction();
+        if ($owns) { $this->db->beginTransaction(); }
         try {
             $result = $action();
-            $this->db->commit();
+            if ($owns) { $this->db->commit(); }
             return $result;
         } catch (Throwable $exception) {
-            if ($this->db->inTransaction()) { $this->db->rollBack(); }
+            if ($owns && $this->db->inTransaction()) { $this->db->rollBack(); }
             if ($exception instanceof PDOException && (int) ($exception->errorInfo[1] ?? 0) === 1062) {
                 throw new InvalidArgumentException('Targa, telaio o collegamento già presenti in questa azienda.', 0, $exception);
             }

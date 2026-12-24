@@ -4,12 +4,14 @@ use Luna\Core\View;
 $url = '/operations/vehicles';
 $pager = static fn (int $number): string => $url . '?' . http_build_query(['q' => $q, 'archived' => (int) $archived, 'page' => $number]);
 ?>
+<div class="fleet-view">
 <section class="page-intro compact">
     <div><span class="eyebrow">Veicoli</span><h1>Anagrafica veicoli</h1><p>Consulta documenti, scadenze e manutenzioni dalla scheda di ciascun veicolo.</p></div>
-    <?php if ($rental): ?><a class="button ghost" href="/operations/rental">Apri Noleggio e ticket</a><?php endif; ?>
+    <div class="inline-actions"><a class="button primary" href="/operations/vehicles/calendar">Agenda e scadenze</a>
+    <?php if ($rental): ?><a class="button ghost" href="/operations/rental/planning">Prenotazioni</a><a class="button ghost" href="/operations/rental">Noleggio e ticket</a><?php endif; ?></div>
 </section>
 <?php if ($canWrite): ?>
-<details class="card setup-panel">
+<details class="card fleet-disclosure">
     <summary><strong>Nuovo veicolo</strong></summary>
     <form class="modern-form setup-form" method="post" action="<?= $url ?>">
         <input type="hidden" name="_token" value="<?= View::e(Csrf::token()) ?>">
@@ -44,3 +46,4 @@ $pager = static fn (int $number): string => $url . '?' . http_build_query(['q' =
         <?php if ($hasNext): ?><a class="button ghost" href="<?= View::e($pager($page + 1)) ?>">Successiva</a><?php endif; ?>
     </div>
 </section>
+</div>

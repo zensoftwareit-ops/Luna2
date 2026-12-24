@@ -1,7 +1,13 @@
 <?php use Luna\Core\Csrf; use Luna\Core\View; ?>
 <?php $formTitle = (preg_match('/^(fattura|nota)\b/i', $definition['singular']) ? 'Nuova ' : 'Nuovo ') . mb_strtolower($definition['singular']); ?>
-<form method="post" action="/documents/<?= View::e($type) ?>/save" class="document-form" data-document-form>
+<form method="post" action="/documents/<?= View::e($type) ?>/save" class="document-form" data-document-form <?php if(!empty($fleetContext)): ?>data-fleet-description="<?= View::e($fleetContext['label']) ?>" data-fleet-amount="<?= \Luna\Service\FleetService::amount($fleetContext['price']['subtotal_cents']) ?>"<?php endif; ?>>
 <input type="hidden" name="_token" value="<?= View::e(Csrf::token()) ?>">
+<?php if (!empty($fleetContext)): ?>
+<input type="hidden" name="fleet_slot" value="<?= (int)$fleetContext['slot']['id'] ?>">
+<input type="hidden" name="starts_at" value="<?= View::e($fleetContext['start']) ?>">
+<input type="hidden" name="ends_at" value="<?= View::e($fleetContext['end']) ?>">
+<p class="alert alert-warning">Bozza dal Noleggio. Controlla imponibile, eventuali extra e scegli l’articolo IVA. <a href="/operations/rental/planning/<?= (int)$fleetContext['slot']['id'] ?>">Torna alla pratica</a></p>
+<?php endif; ?>
 <section class="page-intro compact">
     <div><span class="eyebrow">Documenti · Creazione</span><h1><?= View::e($formTitle) ?></h1><p>Compila i dati e aggiungi le righe. I campi contrassegnati con * sono obbligatori.</p></div>
     <a class="button ghost" href="/documents/<?= View::e($type) ?>">Torna all’elenco</a>
@@ -17,6 +23,7 @@
             <option value="">Seleziona…</option>
             <?php foreach ($counterparties as $party): ?>
                 <option value="<?= (int) $party['id'] ?>"
+                    <?= (int)($fleetContext['slot']['customer_id'] ?? 0)===(int)$party['id'] ? 'selected' : '' ?>
                     <?php if ($isCustomer): ?>data-vat-number="<?= View::e($party['vat_number'] ?? '') ?>"<?php endif; ?>
                     data-payment-days="<?= (int) ($party['payment_days'] ?? 30) ?>"
                     data-month-end="<?= !empty($party['payment_month_end']) ? '1' : '0' ?>"
@@ -33,7 +40,7 @@
 <label class="field"><span>Data documento *</span><input type="date" name="document_date" value="<?= View::e($document['document_date']) ?>" required></label>
 <label class="field"><span>Scadenza</span><input type="date" name="due_date" value="<?= View::e($document['due_date']) ?>"></label>
 <label class="field"><span>Valuta</span><input name="currency" value="<?= View::e($document['currency']) ?>" maxlength="3"></label>
-<label class="field full-width"><span>Oggetto</span><input name="subject"></label>
+<label class="field full-width"><span>Oggetto</span><input name="subject" value="<?= View::e($fleetContext['label']??'') ?>"></label>
 <?php if (in_array($definition['code'], ['SALES_INVOICE','CREDIT_NOTE'], true)): ?>
 <label class="field"><span>Tipo FatturaPA</span><input name="fatturapa_type" value="<?= View::e($document['fatturapa_type']) ?>"></label>
 <label class="field"><span>Esigibilità IVA</span><select name="vat_collectability"><option value="I">Immediata</option><option value="D">Differita</option><option value="S">Scissione pagamenti</option></select></label>
