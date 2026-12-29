@@ -139,6 +139,24 @@ final class DocumentController extends BaseController
                 $this->redirect('/operations/rental/planning',$exception->getMessage(),'error');
             }
         }
+        $this->renderForm($type, $definition, $fleetContext);
+    }
+
+    public function editQuote(string $type, string $id): never
+    {
+        $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES']);
+        $definition = $this->type($type);
+        [$document, $lines] = $this->loadDocument((int) $id, $definition['code']);
+        if ($definition['code'] !== 'QUOTE' || !$this->quoteEditable($document)) {
+            $this->redirect("/documents/{$type}/" . (int) $id, 'Questo preventivo non è modificabile.', 'error');
+        }
+        $this->renderForm($type, $definition, null, $document, $lines);
+    }
+
+    private function renderForm(string $type, array $definition, ?array $fleetContext, ?array $document = null, array $initialLines = []): never
+    {
+        $editing = $document !== null;
+        $revision = $editing ? $this->quoteRevision($document, $initialLines) : null;
         $table = $definition['counterparty'] === 'customer' ? 'customers' : 'suppliers';
         $statement = $this->db->prepare("SELECT id, code, business_name, vat_number, payment_terms, payment_days, payment_month_end,
             payment_method_code, iban, bank_name, bank_abi, bank_cab" . ($table === 'suppliers' ? ", withholding_enabled, withholding_type, withholding_rate, withholding_taxable_percent, withholding_cause" : "") . "
@@ -156,12 +174,87 @@ final class DocumentController extends BaseController
         $statement->execute([Auth::organizationId()]);
         $organizationFiscal = $statement->fetch() ?: [];
 
-        $document = [
+        $document ??= [
             'document_date' => date('Y-m-d'), 'due_date' => date('Y-m-d', strtotime('+30 days')),
             'currency' => 'EUR', 'fatturapa_type' => $definition['code'] === 'CREDIT_NOTE' ? 'TD04' : 'TD01',
             'vat_collectability' => 'I', 'payment_method_code' => 'MP05',
         ];
-        $this->view->render('documents/form', compact('type', 'definition', 'document', 'counterparties', 'products', 'vatCodes', 'organizationFiscal','fleetContext') + ['title' => 'Nuovo ' . $definition['singular']]);
+        $this->view->render('documents/form', compact('type', 'definition', 'document', 'counterparties', 'products', 'vatCodes', 'organizationFiscal', 'fleetContext', 'editing', 'initialLines', 'revision') + ['title' => ($editing ? 'Modifica ' : 'Nuovo ') . $definition['singular']]);
+    }
+
+    private function quoteEditable(array $document): bool
+    {
+        if (!in_array($document['status'], ['DRAFT', 'SENT'], true)
+            || !empty($document['source_import_batch_id']) || !empty($document['source_document_id'])) {
+            return false;
+        }
+        $id = (int) $document['id'];
+        $organization = Auth::organizationId();
+        $check = $this->db->prepare('SELECT EXISTS(
+            SELECT 1 FROM documents WHERE organization_id = ? AND source_document_id = ?
+            UNION ALL SELECT 1 FROM document_links WHERE organization_id = ? AND source_document_id = ?
+            UNION ALL SELECT 1 FROM fleet_sales_links WHERE organization_id = ? AND document_id = ?
+            UNION ALL SELECT 1 FROM document_lines WHERE organization_id = ? AND document_id = ?
+                AND (converted_quantity > 0 OR warehouse_id IS NOT NULL OR project_id IS NOT NULL OR cost_center_id IS NOT NULL)
+        )');
+        $check->execute([$organization, $id, $organization, $id, $organization, $id, $organization, $id]);
+        return !(bool) $check->fetchColumn();
+    }
+
+    private function quoteRevision(array $document, array $lines): string
+    {
+        return hash('sha256', serialize([$document, $lines]));
+    }
+
+    public function updateQuote(string $type, string $id): never
+    {
+        $this->requireRoles(['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES']);
+        $definition = $this->type($type);
+        $documentId = (int) $id;
+        $path = "/documents/{$type}/{$documentId}";
+        if ($definition['code'] !== 'QUOTE') {
+            $this->redirect($path, 'Questo documento non è modificabile da questa pagina.', 'error');
+        }
+        $this->db->beginTransaction();
+        try {
+            [$document, $oldLines] = $this->loadDocument($documentId, 'QUOTE', true);
+            if (!$this->quoteEditable($document) || $this->quoteRevision($document, $oldLines) !== ($_POST['revision'] ?? null)) {
+                throw new InvalidArgumentException('Il preventivo è cambiato o non è più modificabile. Riapri il documento.');
+            }
+            $counterpartyId = (int) ($_POST['counterparty_id'] ?? 0);
+            $counterparty = $this->counterparty('customer', $counterpartyId);
+            if (!$counterparty) throw new InvalidArgumentException('Seleziona un cliente attivo.');
+            $date = (string) ($_POST['document_date'] ?? '');
+            $calendarDate = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+            if (!$calendarDate || $calendarDate->format('Y-m-d') !== $date || (int) $calendarDate->format('Y') !== (int) $document['fiscal_year']) {
+                throw new InvalidArgumentException('La data deve appartenere all’anno del numero già assegnato al preventivo.');
+            }
+            $lines = $this->normalizeLines($_POST['lines'] ?? [], 'QUOTE');
+            if (!$lines) throw new InvalidArgumentException('Inserisci almeno una riga valida.');
+            $taxable = round(array_sum(array_column($lines, 'taxable_amount')), 2);
+            $vat = round(array_sum(array_column($lines, 'vat_amount')), 2);
+            $total = round($taxable + $vat, 2);
+            $this->db->prepare("UPDATE documents SET counterparty_id=?, counterparty_name=?, document_date=?, due_date=?,
+                subject=?, currency=?, taxable_total=?, vat_total=?, total=?, balance_due=?, payment_method_code=?,
+                payment_terms_label=?, bank_name=?, bank_abi=?, bank_cab=?, bank_iban=?, notes=?, updated_by=?, updated_at=NOW()
+                WHERE id=? AND organization_id=? AND document_type='QUOTE'")->execute([
+                $counterpartyId, $counterparty['business_name'], $date, PartyAutomationService::dueDate($date, $counterparty),
+                trim((string) ($_POST['subject'] ?? '')), ($_POST['currency'] ?? 'EUR') ?: 'EUR', $taxable, $vat, $total, $total,
+                $counterparty['payment_method_code'] ?: 'MP05', PartyAutomationService::paymentLabel($counterparty),
+                $counterparty['bank_name'] ?: null, $counterparty['bank_abi'] ?: null, $counterparty['bank_cab'] ?: null,
+                $counterparty['iban'] ?: null, trim((string) ($_POST['notes'] ?? '')) ?: null, Auth::id(),
+                $documentId, Auth::organizationId(),
+            ]);
+            $this->db->prepare('DELETE FROM document_lines WHERE document_id=? AND organization_id=?')->execute([$documentId, Auth::organizationId()]);
+            $this->insertLines($documentId, $lines);
+            $this->db->commit();
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            if ($exception instanceof InvalidArgumentException) $this->redirect($path, $exception->getMessage(), 'error');
+            throw $exception;
+        }
+        $this->audit('UPDATE', 'documents', $documentId, ['type' => 'QUOTE', 'total' => $total]);
+        $this->redirect($path, 'Preventivo aggiornato.');
     }
 
     public function save(string $type): never
@@ -204,6 +297,14 @@ final class DocumentController extends BaseController
             }
             $date = (string) ($_POST['document_date'] ?? date('Y-m-d'));
             $dueDate = PartyAutomationService::dueDate($date, $counterparty);
+            $requestedDueDate = trim((string) ($_POST['due_date'] ?? ''));
+            if ($requestedDueDate !== '' && in_array($definition['code'], ['SALES_INVOICE', 'CREDIT_NOTE'], true)) {
+                $calendarDueDate = \DateTimeImmutable::createFromFormat('!Y-m-d', $requestedDueDate);
+                if (!$calendarDueDate || $calendarDueDate->format('Y-m-d') !== $requestedDueDate) {
+                    throw new InvalidArgumentException('La data di scadenza non è valida.');
+                }
+                $dueDate = $requestedDueDate;
+            }
             $paymentMethod = trim((string) ($_POST['payment_method_code'] ?? '')) ?: ($counterparty['payment_method_code'] ?: 'MP05');
             $paymentLabel = PartyAutomationService::paymentLabel($counterparty);
             $number = $this->nextNumber($definition, $date);
@@ -230,6 +331,24 @@ final class DocumentController extends BaseController
                 trim((string) ($_POST['notes'] ?? '')) ?: null, Auth::id(), Auth::id(),
             ]);
             $documentId = (int) $this->db->lastInsertId();
+            $this->insertLines($documentId, $lines);
+            if ($context) { $fleet->attachSales($context,$documentId); }
+            $this->db->commit();
+            $this->audit('CREATE', 'documents', $documentId, ['type' => $definition['code'], 'number' => $number, 'total' => $total]);
+            $this->redirect("/documents/{$type}/{$documentId}", $definition['singular'] . ' creato correttamente.');
+        } catch (Throwable $exception) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            if ($exception instanceof InvalidArgumentException) {
+                $this->redirect($return,$exception->getMessage(),'error');
+            }
+            throw $exception;
+        }
+    }
+
+    private function insertLines(int $documentId, array $lines): void
+    {
             $insertLine = $this->db->prepare(
                 'INSERT INTO document_lines
                  (organization_id, document_id, line_number, product_id, product_code, description, quantity, unit,
@@ -247,19 +366,6 @@ final class DocumentController extends BaseController
                     $line['deductible_percent'], $line['purchase_classification'], 0, $line['vat_amount'], $line['total_amount'],
                 ]);
             }
-            if ($context) { $fleet->attachSales($context,$documentId); }
-            $this->db->commit();
-            $this->audit('CREATE', 'documents', $documentId, ['type' => $definition['code'], 'number' => $number, 'total' => $total]);
-            $this->redirect("/documents/{$type}/{$documentId}", $definition['singular'] . ' creato correttamente.');
-        } catch (Throwable $exception) {
-            if ($this->db->inTransaction()) {
-                $this->db->rollBack();
-            }
-            if ($fleet && $exception instanceof InvalidArgumentException) {
-                $this->redirect($return,$exception->getMessage(),'error');
-            }
-            throw $exception;
-        }
     }
 
     private function authorizeFleetSales(array $definition): FleetService
@@ -307,13 +413,15 @@ final class DocumentController extends BaseController
         $statement->execute([Auth::organizationId(), (int) $id]);
         $incomingLinks = $statement->fetchAll();
         $transmission = null;
+        $canEditQuote = $definition['code'] === 'QUOTE' && in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'SALES'], true)
+            && ($hasWrite || $gate->enforcement() !== 'enforce') && $this->quoteEditable($document);
         if (in_array($definition['code'], ['SALES_INVOICE', 'CREDIT_NOTE'], true)) {
             $statement = $this->db->prepare('SELECT * FROM sdi_transmissions WHERE organization_id = ? AND document_id = ? ORDER BY id DESC LIMIT 1');
             $statement->execute([Auth::organizationId(), (int) $id]);
             $transmission = $statement->fetch() ?: null;
         }
         $this->view->render('documents/view', compact('type', 'definition', 'document', 'lines', 'conversionTargets', 'conversionPreviewEnabled',
-            'targetSlugs', 'warehouses', 'outgoingLinks', 'incomingLinks', 'transmission') + ['title' => $definition['singular'] . ' ' . $document['number']]);
+            'targetSlugs', 'warehouses', 'outgoingLinks', 'incomingLinks', 'transmission', 'canEditQuote') + ['title' => $definition['singular'] . ' ' . $document['number']]);
     }
 
     public function convert(string $type, string $id): never
@@ -525,7 +633,7 @@ final class DocumentController extends BaseController
         }
         $emitted = false;
         try {
-            $document = $this->loadDocument((int) $id, $definition['code']);
+            [$document] = $this->loadDocument((int) $id, $definition['code']);
             $service = new EinvoiceService($this->db, Auth::organizationId(), Auth::id());
             if ($fromList && ($_POST['emit_draft'] ?? '') === '1') {
                 $service->assertDraftSendConfigured((int) $id);
@@ -578,7 +686,9 @@ final class DocumentController extends BaseController
         if (!in_array($status, $allowed, true)) {
             throw new InvalidArgumentException('Stato non valido.');
         }
-        $this->changeStatus((int) $id, $definition['code'], $status);
+        if (!$this->changeStatus((int) $id, $definition['code'], $status)) {
+            $this->redirect("/documents/{$type}/" . (int) $id, 'Una fattura emessa non può tornare in bozza.', 'error');
+        }
         $this->audit('STATUS_CHANGE', 'documents', (int) $id, ['status' => $status]);
         $this->redirect("/documents/{$type}/{$id}", 'Stato aggiornato.');
     }
@@ -587,6 +697,15 @@ final class DocumentController extends BaseController
     {
         $this->db->beginTransaction();
         try {
+            if ($status === 'DRAFT' && in_array($code, ['SALES_INVOICE', 'CREDIT_NOTE'], true)) {
+                [$document] = $this->loadDocument($id, $code, true);
+                $sent = $this->db->prepare('SELECT id FROM sdi_transmissions WHERE organization_id=? AND document_id=? LIMIT 1');
+                $sent->execute([Auth::organizationId(), $id]);
+                if ($document['status'] !== 'DRAFT' || $sent->fetchColumn()) {
+                    $this->db->rollBack();
+                    return false;
+                }
+            }
             $statement = $this->db->prepare("UPDATE documents SET status = ?, updated_by = ?, updated_at = NOW() WHERE id = ? AND organization_id = ? AND document_type = ?"
                 . ($onlyDraft ? " AND status = 'DRAFT' AND NOT EXISTS (
                     SELECT 1 FROM sdi_transmissions st WHERE st.organization_id = documents.organization_id AND st.document_id = documents.id
@@ -806,9 +925,9 @@ final class DocumentController extends BaseController
         return (new DocumentNumberService($this->db, Auth::organizationId()))->next($definition['code'], $date);
     }
 
-    private function loadDocument(int $id, string $code): array
+    private function loadDocument(int $id, string $code, bool $lock = false): array
     {
-        $statement = $this->db->prepare('SELECT * FROM documents WHERE id = ? AND organization_id = ? AND document_type = ?');
+        $statement = $this->db->prepare('SELECT * FROM documents WHERE id = ? AND organization_id = ? AND document_type = ?' . ($lock ? ' FOR UPDATE' : ''));
         $statement->execute([$id, Auth::organizationId(), $code]);
         $document = $statement->fetch();
         if (!$document) {

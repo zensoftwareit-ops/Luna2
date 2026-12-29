@@ -42,7 +42,7 @@ $showReleasePrompt = $showHelp && ($status ?? 200) === 200 && ($_SERVER['REQUEST
     <meta name="theme-color" content="#0b1220">
     <title><?= View::e($title) ?> · Luna2</title>
     <link rel="stylesheet" href="/assets/app.css?v=6.8.1">
-    <script src="/assets/app.js?v=6.13.0" defer></script>
+    <script src="/assets/app.js?v=6.13.0-commercial.1" defer></script>
     <link rel="stylesheet" href="/assets/workspace-b3.css?v=1">
     <link rel="stylesheet" href="/assets/fleet.css?v=2">
     <script src="/assets/workspace-b3.js?v=1" defer></script>

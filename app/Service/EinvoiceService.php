@@ -26,8 +26,21 @@ final class EinvoiceService
     /** @return array<string,mixed> */
     public function send(int $documentId): array
     {
-        $this->validateDocumentForSend($documentId);
+        $key = 'luna.sdi.' . sha1((string) $this->db->query('SELECT DATABASE()')->fetchColumn() . ':' . $this->organizationId . ':' . $documentId);
+        $lock = $this->db->prepare('SELECT GET_LOCK(?, 4)');
+        $lock->execute([$key]);
+        if ((int) $lock->fetchColumn() !== 1) {
+            throw new RuntimeException('È già in corso un invio per questo documento. Aggiorna lo stato prima di riprovare.');
+        }
+        try {
+            return $this->sendLocked($documentId);
+        } finally {
+            $this->db->prepare('SELECT RELEASE_LOCK(?)')->execute([$key]);
+        }
+    }
 
+    private function sendLocked(int $documentId): array
+    {
         $latest = $this->row(
             'SELECT * FROM sdi_transmissions WHERE organization_id=? AND document_id=? ORDER BY id DESC LIMIT 1',
             [$this->organizationId, $documentId],
@@ -35,6 +48,7 @@ final class EinvoiceService
         if ($latest && !self::isRetryable((string) $latest['status'])) {
             return $latest;
         }
+        $this->validateDocumentForSend($documentId);
         $attemptStatement = $this->db->prepare('SELECT COUNT(*) FROM sdi_transmissions WHERE organization_id=? AND document_id=?');
         $attemptStatement->execute([$this->organizationId, $documentId]);
         $previousAttempts = (int) $attemptStatement->fetchColumn();

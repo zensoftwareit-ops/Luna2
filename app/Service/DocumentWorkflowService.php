@@ -99,7 +99,7 @@ final class DocumentWorkflowService
                 $document['counterparty_type'], $document['counterparty_id'], $document['counterparty_name'], $document['subject'], $document['currency'],
                 $taxable, $vat, 0, 0, $total, $total, $status, $fulfillment,
                 $targetType === 'CREDIT_NOTE' ? 'TD04' : (in_array($targetType, ['SALES_INVOICE', 'PURCHASE_INVOICE'], true) ? 'TD01' : null),
-                $document['vat_collectability'], $document['payment_method_code'], $document['transport_reason'], $document['packages_count'],
+                    $document['vat_collectability'], $document['payment_method_code'], $document['transport_reason'], $document['packages_count'],
                 $document['carrier'], $document['destination_address'], trim('Generato da ' . $document['number'] . "\n" . (string) $document['notes']),
                 $sourceId, $warehouseId ?? $document['warehouse_id'], $document['project_id'], $this->userId, $this->userId,
             ]);
@@ -107,8 +107,10 @@ final class DocumentWorkflowService
             $this->db->prepare('UPDATE documents SET payment_terms_label=?, bank_name=?, bank_abi=?, bank_cab=?, bank_iban=? WHERE id=? AND organization_id=?')
                 ->execute([PartyAutomationService::paymentLabel($party), $party['bank_name'] ?? null, $party['bank_abi'] ?? null, $party['bank_cab'] ?? null, $party['iban'] ?? null, $targetId, $this->organizationId]);
             $insertLine = $this->db->prepare(
-                'INSERT INTO document_lines (organization_id, document_id, source_line_id, line_number, product_id, warehouse_id, project_id, product_code, description, quantity, converted_quantity, reserved_quantity, fulfilled_quantity, unit, unit_price, discount_percent, taxable_amount, vat_code, vat_rate, vat_nature, vat_amount, total_amount, cost_center_id, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())'
+                'INSERT INTO document_lines (organization_id, document_id, source_line_id, line_number, product_id, warehouse_id, project_id, product_code, description, quantity, converted_quantity, reserved_quantity, fulfilled_quantity, unit, unit_price, discount_percent, taxable_amount, vat_code, vat_rate, vat_nature, vat_amount, total_amount, cost_center_id,
+                    vat_description, vat_legal_reference, vat_reverse_charge, vat_split_payment, vat_fatturapa_type, deductible_percent,
+                    purchase_classification, vat_article_review_required, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())'
             );
             $updateLine = $this->db->prepare('UPDATE document_lines SET converted_quantity = converted_quantity + ?, updated_at = NOW()
                 WHERE id = ? AND document_id = ? AND organization_id = ?');
@@ -117,6 +119,8 @@ final class DocumentWorkflowService
                     $this->organizationId, $targetId, $line['id'], $index + 1, $line['product_id'], $warehouseId ?? $line['warehouse_id'], $line['project_id'],
                     $line['product_code'], $line['description'], $line['target_quantity'], $line['unit'], $line['unit_price'], $line['discount_percent'],
                     $line['target_taxable'], $line['vat_code'], $line['vat_rate'], $line['vat_nature'], $line['target_vat'], $line['target_total'], $line['cost_center_id'],
+                    $line['vat_description'], $line['vat_legal_reference'], $line['vat_reverse_charge'], $line['vat_split_payment'],
+                    $line['vat_fatturapa_type'], $line['deductible_percent'], $line['purchase_classification'], $line['vat_article_review_required'],
                 ]);
                 $updateLine->execute([$line['target_quantity'], $line['id'], $sourceId, $this->organizationId]);
             }

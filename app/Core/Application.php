@@ -133,6 +133,8 @@ final class Application
         $router->add('GET', '/documents/{type}/export/{format}', [DocumentController::class, 'export']);
         $router->add('POST', '/documents/{type}/save', [DocumentController::class, 'save']);
         $router->add('GET', '/documents/{type}/{id}', [DocumentController::class, 'view']);
+        $router->add('GET', '/documents/{type}/{id}/edit', [DocumentController::class, 'editQuote']);
+        $router->add('POST', '/documents/{type}/{id}/edit', [DocumentController::class, 'updateQuote']);
         $router->add('GET', '/documents/{type}/{id}/pdf', [DocumentController::class, 'pdf']);
         $router->add('GET', '/documents/{type}/{id}/xml', [DocumentController::class, 'xml']);
         $router->add('POST', '/documents/{type}/{id}/sdi-send', [DocumentController::class, 'sendSdi']);

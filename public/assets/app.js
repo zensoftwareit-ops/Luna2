@@ -138,11 +138,12 @@
     try { vatArticles = JSON.parse(vatCatalogNode?.textContent || '[]'); } catch (_error) { vatArticles = []; }
     const vatByCode = new Map(vatArticles.map((article) => [String(article.code || '').toUpperCase(), article]));
     let index = 0;
-    const addLine = () => {
+    const addLine = (values = {}) => {
       const fragment = template.content.cloneNode(true);
       const row = fragment.querySelector('tr');
       row.querySelectorAll('[data-field]').forEach((input) => {
         input.name = `lines[${index}][${input.dataset.field}]`;
+        if (Object.hasOwn(values, input.dataset.field)) input.value = values[input.dataset.field] ?? '';
       });
       const product = row.querySelector('[data-product-select]');
       if (index === 0 && documentForm.dataset.fleetDescription) {
@@ -171,6 +172,13 @@
       vatArticle?.addEventListener('change', applyVatArticle);
       vatArticle?.addEventListener('blur', applyVatArticle);
       product.name = `lines[${index}][product_id]`;
+      if (values.product_id != null) {
+        const id = String(values.product_id);
+        if (![...product.options].some((option) => option.value === id)) {
+          product.add(new Option(values.product_code || values.description, id));
+        }
+        product.value = id;
+      }
       product.addEventListener('change', () => {
         const option = product.selectedOptions[0];
         if (!option?.value) return;
@@ -184,8 +192,9 @@
       body.appendChild(fragment);
       index += 1;
     };
-    documentForm.querySelector('[data-add-line]')?.addEventListener('click', addLine);
-    addLine();
+    documentForm.querySelector('[data-add-line]')?.addEventListener('click', () => addLine());
+    const initialLines = JSON.parse(documentForm.querySelector('[data-initial-document-lines]')?.textContent || '[]');
+    if (initialLines.length) initialLines.forEach(addLine); else addLine();
   }
 
   const accountingForm = document.querySelector('[data-accounting-form]');

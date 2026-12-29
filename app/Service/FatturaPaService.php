@@ -158,11 +158,13 @@ final class FatturaPaService
             $this->value($dom, $detail, 'ImportoPagamento', $this->amount($document['balance_due']));
             if (($document['payment_method_code'] ?? '') === 'MP12') {
                 if (!empty($document['bank_name'])) { $this->value($dom, $detail, 'IstitutoFinanziario', $document['bank_name']); }
-                if (!empty($document['bank_abi'])) { $this->value($dom, $detail, 'ABI', $document['bank_abi']); }
-                if (!empty($document['bank_cab'])) { $this->value($dom, $detail, 'CAB', $document['bank_cab']); }
             }
             if (!empty($organization['iban'])) {
                 $this->value($dom, $detail, 'IBAN', $organization['iban']);
+            }
+            if (($document['payment_method_code'] ?? '') === 'MP12') {
+                if (!empty($document['bank_abi'])) { $this->value($dom, $detail, 'ABI', $document['bank_abi']); }
+                if (!empty($document['bank_cab'])) { $this->value($dom, $detail, 'CAB', $document['bank_cab']); }
             }
         }
 
