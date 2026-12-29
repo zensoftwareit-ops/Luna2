@@ -7,6 +7,8 @@ namespace Luna\Service;
 use InvalidArgumentException;
 use JsonException;
 use PDO;
+use PDOException;
+use PDOStatement;
 
 final class EndpointConfigService
 {
@@ -32,6 +34,9 @@ final class EndpointConfigService
             throw new InvalidArgumentException('Configurazione endpoint non valida.');
         }
         $scheme = mb_strtolower((string) parse_url($baseUrl, PHP_URL_SCHEME));
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            throw new InvalidArgumentException('Indica un URL HTTP o HTTPS per il canale.');
+        }
         if ($environment === 'PRODUCTION' && $scheme !== 'https') {
             throw new InvalidArgumentException('In produzione è obbligatorio un endpoint HTTPS.');
         }
@@ -65,7 +70,7 @@ final class EndpointConfigService
                  header_json = ?, timeout_seconds = ?, verify_tls = ?, enabled = ?, notes = ?, updated_by = ?, updated_at = NOW()
                  WHERE id = ? AND organization_id = ?'
             );
-            $statement->execute(array_merge($values, [$this->userId, $endpointId, $this->organizationId]));
+            $this->executeSave($statement, array_merge($values, [$this->userId, $endpointId, $this->organizationId]));
             if ($statement->rowCount() === 0) {
                 $exists = $this->db->prepare('SELECT 1 FROM api_endpoint_configs WHERE id = ? AND organization_id = ?');
                 $exists->execute([$endpointId, $this->organizationId]);
@@ -82,8 +87,21 @@ final class EndpointConfigService
               created_by, updated_by, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())'
         );
-        $statement->execute(array_merge([$this->organizationId], $values, [$this->userId, $this->userId]));
+        $this->executeSave($statement, array_merge([$this->organizationId], $values, [$this->userId, $this->userId]));
         return (int) $this->db->lastInsertId();
+    }
+
+    private function executeSave(PDOStatement $statement, array $parameters): void
+    {
+        try {
+            $statement->execute($parameters);
+        } catch (PDOException $exception) {
+            if ((int) ($exception->errorInfo[1] ?? 0) === 1062
+                && str_contains((string) ($exception->errorInfo[2] ?? ''), 'uq_api_endpoint')) {
+                throw new InvalidArgumentException('Esiste già un endpoint per questo servizio e ambiente. Usa Modifica sul canale esistente.', 0, $exception);
+            }
+            throw $exception;
+        }
     }
 
     private function headers(mixed $value): array

@@ -177,10 +177,20 @@ final class EinvoiceService
     }
 
     /** @return array<string,mixed> */
-    public function readiness(): array
+    public function readiness(int $endpointId): array
     {
-        $endpoint = $this->endpoint(false);
-        return $this->request($endpoint, 'GET', '/v1/einvoices/readiness', [], true);
+        $endpoint = $this->row("SELECT * FROM api_endpoint_configs WHERE id=? AND organization_id=?
+            AND service_key IN ('EINVOICE_SDI','EINVOICE')", [$endpointId, $this->organizationId]);
+        if (!$endpoint) {
+            throw new InvalidArgumentException('Configurazione endpoint SdI non trovata.');
+        }
+        $scheme = strtolower((string) parse_url($endpoint['base_url'], PHP_URL_SCHEME));
+        if (!in_array($scheme, ['http', 'https'], true)
+            || ($endpoint['environment'] === 'PRODUCTION' && ($scheme !== 'https' || empty($endpoint['verify_tls'])
+                || !in_array($endpoint['auth_type'], ['BEARER', 'API_KEY'], true)))) {
+            throw new InvalidArgumentException('Verifica non disponibile: in produzione servono HTTPS, verifica TLS e autenticazione Bearer o API key.');
+        }
+        return $this->request($endpoint, 'GET', '/v1/einvoices/readiness', ['allow_redirects' => false], true);
     }
 
     /** @return array<string,mixed> */

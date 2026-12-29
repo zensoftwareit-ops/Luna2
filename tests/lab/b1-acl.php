@@ -116,6 +116,7 @@ try {
     };
     $ownerCookie = $login('owner@example.invalid');
     $viewerCookie = $login('viewer@example.invalid');
+    require __DIR__ . '/b63-endpoints-http.php';
     foreach (['customers', 'suppliers'] as $partyTable) {
         [$code,$page] = $request('/r/' . $partyTable . '/create', $ownerCookie);
         $assert($code === 200 && preg_match('/name="_token" value="([^"]+)"/', $page, $partyCsrf) === 1,
