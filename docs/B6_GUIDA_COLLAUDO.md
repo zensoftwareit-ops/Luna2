@@ -28,4 +28,14 @@ Su autorizzazione esplicita, il sottoinsieme funzionale sincrono può essere svo
 | Tastiera e dispositivi | **Menu → Trova nel menu** e **Aiuto → Novità di Luna**: Tab, Invio, Esc, ripristino focus, conferma tra schede, archivio senza JavaScript, tablet e mobile. Provare anche zoom 200% e lettore di schermo prima del giudizio di adozione. |
 | Ripristino | Creare una bozza e aggiungere un file sulla copia; congelare SQL e storage, ripristinarli in isolamento e confrontare le tre evidenze. La copia senza il file deve essere rifiutata. Vedi [procedura di aggiornamento e arresto](B6_AGGIORNAMENTO_ARRESTO_RIPRISTINO.md). |
 
-I risultati Windows/MariaDB di laboratorio non sostituiscono il collaudo Linux/Plesk sul candidato 6.13.0. Non eseguire alcuna prova Plesk finché la sottoscrizione isolata e i blocchi di rete/posta non sono verificati. Nessun mandato B7.
+I risultati Windows/MariaDB non sostituiscono il collaudo Linux/Plesk. Sulla demo si eseguono soltanto i flussi sincroni autorizzati; prove su code, worker, OCR e servizi di simulazione richiedono l’isolamento pertinente. Aggiornamento da altri checkpoint e ripristino si provano su copie separate. Nessun mandato B7.
+
+## Note di rilascio 6.13.0 · Novità e percorsi
+
+| Novità | Dove provarla |
+|---|---|
+| Veicoli separato da Noleggio, con parco, scadenze, manutenzioni e agenda in comune. Contratti storici preservati; documenti e verbali accessibili dalla scheda. | **Moduli aziendali → Veicoli / Noleggio**, poi [parco, agenda e contratti](B62_GUIDA_VEICOLI.md). L’OCR locale è facoltativo e richiede revisione; l’inserimento manuale resta disponibile. |
+| Navigazione, filtri ed export più coerenti; archivio delle novità. Anagrafiche e Noleggio storico non mostrano comandi di modifica a chi è in sola lettura. | **Aiuto → Novità di Luna**, **Anagrafiche → Clienti → Esporta risultati**, **Noleggio e assistenza**. [Guida a navigazione e accessibilità](B3_GUIDA_PRATICA.md). |
+| Ricerca dei duplicati e conversione guidata degli ordini: controllare il risultato prima di salvare una bozza. | **Anagrafiche → Clienti → Verifica duplicati** e **Vendite → Ordini clienti → Conversione guidata**. [Guida operativa B5](B5_GUIDA_PRATICA.md). |
+| Maggiore tracciabilità e protezione nella contabilità. Le fonti IVA miste non riconciliate non possono passare a definitivo nei profili interessati. | [Percorsi contabili B4](B4_GUIDA_PRATICA.md) e [condizioni E01–E11](B61_DECISIONI_ELIAN.md); le prove tecniche non costituiscono validazione fiscale. |
+| Moduli amministrabili localmente, senza licensing commerciale né limiti commerciali su utenti e aziende. | **Moduli aziendali** e **Azienda e utenti**. Ruoli, isolamento, identità dell’installazione e storico restano in vigore. |
