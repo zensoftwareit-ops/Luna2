@@ -116,6 +116,23 @@ try {
     };
     $ownerCookie = $login('owner@example.invalid');
     $viewerCookie = $login('viewer@example.invalid');
+    foreach (['customers', 'suppliers'] as $partyTable) {
+        [$code,$page] = $request('/r/' . $partyTable . '/create', $ownerCookie);
+        $assert($code === 200 && preg_match('/name="_token" value="([^"]+)"/', $page, $partyCsrf) === 1,
+            "B6.3 $partyTable create form available");
+        foreach (['' => 30, '0' => 0] as $input => $days) {
+            $partyCode = 'QA-TERMS-' . $days;
+            [$code,,$where] = $request('/r/' . $partyTable . '/save', $ownerCookie, [
+                '_token'=>$partyCsrf[1], 'code'=>$partyCode, 'business_name'=>'Synthetic payment terms',
+                'country_code'=>'IT', 'active'=>'1', 'payment_days'=>(string)$input,
+            ]);
+            $lookup = $db->prepare("SELECT payment_days FROM $partyTable WHERE organization_id=? AND code=?");
+            $lookup->execute([$orgA,$partyCode]);
+            $value = $lookup->fetchColumn();
+            $assert($code === 302 && $where === '/r/' . $partyTable && $value !== false && (int)$value === $days,
+                "B6.3 $partyTable payment terms persist as $days days");
+        }
+    }
     $db->exec("INSERT INTO customers (organization_id,code,business_name) VALUES ($orgA,'QA-B63-ACL','B6.3 Synthetic ACL customer')");
     [$code,$list] = $request('/r/customers?q=QA-B63-ACL', $viewerCookie);
     $assert($code === 200 && str_contains($list, 'B6.3 Synthetic ACL customer') && str_contains($list, '/r/customers/export/csv')

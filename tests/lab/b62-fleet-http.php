@@ -81,6 +81,13 @@ $assert($code===200 && str_contains($html,'data-fleet-amount="100.00"'),'Fleet r
 $db->exec("INSERT INTO vat_codes (organization_id,code,description,rate) VALUES ($orgA,'FLEET22','Articolo IVA sintetico',22)");
 $form=['fleet_slot'=>$quoteId,'document_date'=>date('Y-m-d'),'counterparty_id'=>$customer,'starts_at'=>$future['starts_at'],'ends_at'=>$future['ends_at'],
     'fatturapa_type'=>'TD01','vat_collectability'=>'I','lines'=>[['description'=>'Canone laboratorio','quantity'=>1,'unit_price'=>'100.00','vat_code'=>'FLEET22','vat_rate'=>22]]];
+$missingArticle = $form;
+unset($missingArticle['lines'][0]['vat_code']);
+[$code,, $where] = $post('/documents/invoices/save', $missingArticle);
+[$pageCode, $notice] = $request($quote, $ownerCookie);
+$assert($code === 302 && $where === $quote && $pageCode === 200 && str_contains($notice, 'Seleziona l’articolo IVA')
+    && (int) $db->query("SELECT COUNT(*) FROM fleet_sales_links WHERE agenda_id=$quoteId")->fetchColumn() === 0,
+    'B6.3 missing VAT article returns a validation message without creating a fleet draft');
 $saved=$post('/documents/invoices/save',$form);
 $replay=$post('/documents/invoices/save',$form);
 $draftLink=$db->query("SELECT CONCAT(d.status,':',d.total) FROM fleet_sales_links l JOIN documents d ON d.id=l.document_id WHERE l.agenda_id=$quoteId")->fetchAll(PDO::FETCH_COLUMN);

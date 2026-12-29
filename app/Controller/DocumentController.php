@@ -177,7 +177,11 @@ final class DocumentController extends BaseController
             $this->redirect($return, 'Seleziona una controparte valida.', 'error');
         }
 
-        $lines = $this->normalizeLines($_POST['lines'] ?? [], $definition['code']);
+        try {
+            $lines = $this->normalizeLines($_POST['lines'] ?? [], $definition['code']);
+        } catch (InvalidArgumentException $exception) {
+            $this->redirect($return, $exception->getMessage(), 'error');
+        }
         if ($lines === []) {
             $this->redirect($return, 'Inserisci almeno una riga valida.', 'error');
         }

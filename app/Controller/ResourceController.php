@@ -182,6 +182,19 @@ final class ResourceController extends BaseController
         }
 
         if (in_array($slug, ['customers', 'suppliers'], true)) {
+            $values['payment_days'] ??= $module['fields']['payment_days']['default'];
+            if ($slug === 'suppliers') {
+                // Match existing schema defaults only for inactive withholding settings.
+                foreach (['withholding_type' => 'IRPEF', 'withholding_rate' => 20, 'withholding_taxable_percent' => 100] as $field => $default) {
+                    if ($values[$field] === null) {
+                        if ($values['withholding_enabled']) {
+                            $errors[] = $module['fields'][$field]['label'] . ' è obbligatorio per la ritenuta attiva.';
+                        } else {
+                            $values[$field] = $default;
+                        }
+                    }
+                }
+            }
             $country = strtoupper(trim((string) ($values['country_code'] ?? 'IT'))) ?: 'IT';
             $values['country_code'] = $country;
             $values['vat_number'] = PartyAutomationService::normalizeVat($values['vat_number'] ?? null, $country);
