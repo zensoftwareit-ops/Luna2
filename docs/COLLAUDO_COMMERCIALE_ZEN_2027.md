@@ -31,6 +31,24 @@ PRODUCTION: per la prova usare un’istanza non produttiva con il solo canale
 TEST attivo. Non usare gli XML e gli identificativi sintetici di questo
 collaudo come anagrafiche del canale ufficiale.
 
+## Configurazione e prova SMTP
+
+Per Zen: **Comunicazioni → Configurazione e-mail**. Selezionare **Server SMTP**,
+inserire l’host del provider, porta **465** e **SSL/TLS implicito (SMTPS)**.
+Inserire username, mittente autorizzato e il riferimento
+`ENV:LUNA_SMTP_PASSWORD`. La password va in `LUNA_SMTP_PASSWORD` nel file
+`.env` applicativo oppure nell’ambiente del runtime PHP. Se la stessa variabile
+è già definita nell’ambiente del processo, Luna usa quel valore: controllare
+eventuali configurazioni separate di PHP-FPM e del task CLI. Salvare, quindi
+usare **Invia e-mail di prova** verso una casella controllata. L’accettazione
+SMTP non equivale alla consegna finale in casella. Non occorre il cron per la
+prova; la coda dei documenti continua invece a usare il processo abituale.
+
+I valori salvati restano `SMTPS`, `TLS` (STARTTLS) e `NONE` (nessuna
+cifratura). Non serve una migrazione. I tre trasporti sono verificati con
+server di laboratorio su loopback, inclusa autenticazione tramite riferimento
+ENV e risposta 535. Il provider di Zen non è stato contattato.
+
 ## Riproduzione in laboratorio
 
 1. In una copia senza `.env`, configurare un MariaDB di laboratorio su
@@ -47,3 +65,10 @@ collaudo come anagrafiche del canale ufficiale.
    Se Edge non è nel percorso predefinito, impostare `LUNA_EDGE`. Il runner
    apre i due simulatori locali e salva PDF, XML e il riepilogo JSON. Ripartire
    da un database vuoto per ripetere le verifiche di numerazione esatta.
+
+Per il collaudo SMTP, dopo i punti 1–2, senza avviare il server del punto 3,
+eseguire `node tests/lab/smtp-modes-http.cjs`. Il runner usa un certificato
+effimero con una CA attendibile soltanto nel processo PHP di laboratorio e
+richiede l’estensione OpenSSL. Su Windows, se PHP non carica le estensioni dal
+proprio `php.ini`, impostare `LUNA_SMTP_LAB_PHP` e `LUNA_SMTP_LAB_EXT` al
+percorso dell’eseguibile e della directory delle estensioni.

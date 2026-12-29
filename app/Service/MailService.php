@@ -6,7 +6,9 @@ namespace Luna\Service;
 
 use InvalidArgumentException;
 use PDO;
+use PHPMailer\PHPMailer\Exception as MailerException;
 use PHPMailer\PHPMailer\PHPMailer;
+use PHPMailer\PHPMailer\SMTP;
 use Throwable;
 
 final class MailService
@@ -22,8 +24,39 @@ final class MailService
         if (!in_array($transport, ['SMTP', 'SENDMAIL', 'DISABLED'], true) || !in_array($encryption, ['NONE', 'TLS', 'SMTPS'], true)) {
             throw new InvalidArgumentException('Configurazione e-mail non valida.');
         }
+        $port = filter_var($data['port'] ?? match ($encryption) { 'SMTPS' => 465, 'NONE' => 25, default => 587 },
+            FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+        if ($port === false) throw new InvalidArgumentException('La porta SMTP deve essere compresa tra 1 e 65535.');
+        $host = trim((string) ($data['host'] ?? ''));
+        $reference = trim((string) ($data['secret_reference'] ?? ''));
+        if ($reference !== '' && !preg_match('/\AENV:[A-Z][A-Z0-9_]{1,100}\z/', $reference)) {
+            throw new InvalidArgumentException('Nel campo password inserisci solo un riferimento ENV, per esempio ENV:LUNA_SMTP_PASSWORD.');
+        }
+        if ($transport === 'SMTP') $host = $this->smtpHost($host);
         $this->db->prepare('INSERT INTO communication_settings (organization_id, transport, host, port, encryption, username, secret_reference, from_email, from_name, reply_to, tracking_base_url, tracking_enabled, max_attempts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()) ON DUPLICATE KEY UPDATE transport = VALUES(transport), host = VALUES(host), port = VALUES(port), encryption = VALUES(encryption), username = VALUES(username), secret_reference = VALUES(secret_reference), from_email = VALUES(from_email), from_name = VALUES(from_name), reply_to = VALUES(reply_to), tracking_base_url = VALUES(tracking_base_url), tracking_enabled = VALUES(tracking_enabled), max_attempts = VALUES(max_attempts), updated_at = NOW()')
-            ->execute([$this->organizationId, $transport, trim((string) ($data['host'] ?? '')) ?: null, max(1, min(65535, (int) ($data['port'] ?? 587))), $encryption, trim((string) ($data['username'] ?? '')) ?: null, trim((string) ($data['secret_reference'] ?? '')) ?: null, $this->email($data['from_email'] ?? '', true), trim((string) ($data['from_name'] ?? '')) ?: null, $this->email($data['reply_to'] ?? '', true), rtrim(trim((string) ($data['tracking_base_url'] ?? '')), '/') ?: null, !empty($data['tracking_enabled']) ? 1 : 0, max(1, min(10, (int) ($data['max_attempts'] ?? 5)))]);
+            ->execute([$this->organizationId, $transport, $host ?: null, $port, $encryption, trim((string) ($data['username'] ?? '')) ?: null, $reference ?: null, $this->email($data['from_email'] ?? '', true), trim((string) ($data['from_name'] ?? '')) ?: null, $this->email($data['reply_to'] ?? '', true), rtrim(trim((string) ($data['tracking_base_url'] ?? '')), '/') ?: null, !empty($data['tracking_enabled']) ? 1 : 0, max(1, min(10, (int) ($data['max_attempts'] ?? 5)))]);
+    }
+
+    /** Returns a safe diagnostic on failure; null means that SMTP accepted the message. */
+    public function sendTest(string $recipient): ?string
+    {
+        $recipient = $this->email($recipient);
+        $settings = $this->one('SELECT * FROM communication_settings WHERE organization_id = ?', [$this->organizationId]);
+        if (!$settings || $settings['transport'] !== 'SMTP') {
+            throw new InvalidArgumentException('Salva e attiva il trasporto SMTP per questa azienda prima della prova.');
+        }
+        try {
+            $mailer = $this->mailer($settings);
+            $mailer->Timeout = 8;
+            $mailer->getSMTPInstance()->Timelimit = 8;
+            $mailer->addAddress($recipient);
+            $mailer->Subject = 'Luna2 — prova configurazione SMTP';
+            $mailer->Body = "Messaggio di prova inviato da Luna2. Non contiene documenti né dati aziendali.\n";
+            $mailer->send();
+        } catch (MailerException $exception) {
+            return $this->safeError($exception);
+        }
+        return null;
     }
 
     public function queue(string $recipient, string $subject, string $html, ?int $documentId = null, array $attachments = []): int
@@ -82,7 +115,7 @@ final class MailService
                 $status = $attempts >= (int) $settings['max_attempts'] ? 'FAILED' : 'RETRY';
                 $delay = min(1440, 5 * (2 ** min(8, $attempts)));
                 $this->db->prepare('UPDATE outbound_emails SET status = ?, next_attempt_at = DATE_ADD(NOW(), INTERVAL ? MINUTE), error_message = ?, updated_at = NOW() WHERE id = ? AND organization_id = ?')
-                    ->execute([$status, $delay, mb_substr($exception->getMessage(), 0, 2000), $message['id'], $this->organizationId]);
+                    ->execute([$status, $delay, $this->safeError($exception), $message['id'], $this->organizationId]);
                 $failed++;
             }
         }
@@ -118,12 +151,27 @@ final class MailService
         $mailer->CharSet = 'UTF-8';
         if ($settings['transport'] === 'SMTP') {
             $mailer->isSMTP();
-            $mailer->Host = (string) $settings['host'];
+            $mailer->Host = $this->smtpHost((string) $settings['host']);
             $mailer->Port = (int) $settings['port'];
             $mailer->SMTPAuth = !empty($settings['username']);
             $mailer->Username = (string) ($settings['username'] ?? '');
-            $mailer->Password = SecretResolver::resolve($settings['secret_reference'] ?? null);
-            $mailer->SMTPSecure = match ($settings['encryption']) { 'SMTPS' => PHPMailer::ENCRYPTION_SMTPS, 'TLS' => PHPMailer::ENCRYPTION_STARTTLS, default => '' };
+            if ($mailer->SMTPAuth) {
+                if (empty($settings['secret_reference'])) {
+                    throw new InvalidArgumentException('Manca il riferimento alla password SMTP, per esempio ENV:LUNA_SMTP_PASSWORD.');
+                }
+                $mailer->Password = SecretResolver::resolve($settings['secret_reference']);
+            }
+            $mailer->SMTPSecure = match ($settings['encryption']) {
+                'SMTPS' => PHPMailer::ENCRYPTION_SMTPS,
+                'TLS' => PHPMailer::ENCRYPTION_STARTTLS,
+                'NONE' => '',
+                default => throw new InvalidArgumentException('Modalità di cifratura SMTP non valida.'),
+            };
+            $mailer->SMTPAutoTLS = false;
+            $mailer->SMTPDebug = SMTP::DEBUG_OFF;
+            if ($mailer->SMTPSecure !== '' && !extension_loaded('openssl')) {
+                throw new InvalidArgumentException('Apri le impostazioni PHP e abilita l’estensione OpenSSL per usare TLS.');
+            }
         } else {
             $mailer->isSendmail();
         }
@@ -133,6 +181,38 @@ final class MailService
             $mailer->addReplyTo((string) $settings['reply_to']);
         }
         return $mailer;
+    }
+
+    private function smtpHost(string $host): string
+    {
+        // A host prefix would override the explicit mode in PHPMailer.
+        $host = (string) preg_replace('#\A(?:ssl|tls)://#i', '', trim($host));
+        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            return '[' . trim($host, '[]') . ']';
+        }
+        if (!filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+            && !filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+            throw new InvalidArgumentException('Indica un host SMTP valido, senza URL né numero di porta.');
+        }
+        return $host;
+    }
+
+    private function safeError(Throwable $exception): string
+    {
+        if ($exception instanceof InvalidArgumentException) return $exception->getMessage();
+        if (!$exception instanceof MailerException) return 'Elaborazione e-mail non completata. Riprova o contatta l’amministratore.';
+        $reason = strtolower($exception->getMessage());
+        return match (true) {
+            str_contains($reason, 'authenticate') => 'Autenticazione SMTP rifiutata. Verifica username, password o password applicativa e modalità di accesso richiesta dal provider.',
+            str_contains($reason, 'starttls'), str_contains($reason, 'crypto'), str_contains($reason, 'certificate')
+                => 'Connessione TLS SMTP non riuscita. Verifica cifratura, porta e certificato del server.',
+            str_contains($reason, 'connect'), str_contains($reason, 'timed out')
+                => 'Connessione al server SMTP non riuscita. Verifica host, porta, modalità di cifratura e raggiungibilità.',
+            str_contains($reason, 'recipient'), str_contains($reason, 'from address')
+                => 'Il server ha rifiutato mittente o destinatario. Verifica gli indirizzi e le autorizzazioni SMTP.',
+            str_contains($reason, 'data not accepted') => 'Il server SMTP ha rifiutato il messaggio. Controlla le regole del provider.',
+            default => 'Invio e-mail non riuscito. Verifica la configurazione e lo stato del provider.',
+        };
     }
 
     private function email(mixed $value, bool $nullable = false): ?string

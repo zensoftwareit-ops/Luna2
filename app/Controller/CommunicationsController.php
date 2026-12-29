@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Luna\Controller;
 
+use InvalidArgumentException;
 use Luna\Core\Auth;
 use Luna\Service\CommercialPdf;
 use Luna\Service\MailService;
@@ -17,9 +18,31 @@ final class CommunicationsController extends BaseController
         $settings=$this->one('SELECT * FROM communication_settings WHERE organization_id=?',[$org])?:[];
         $messages=$this->rows('SELECT e.*,d.number document_number,(SELECT COUNT(*) FROM email_events ev WHERE ev.outbound_email_id=e.id AND ev.event_type=\'OPEN\') opens,(SELECT COUNT(*) FROM email_events ev WHERE ev.outbound_email_id=e.id AND ev.event_type=\'CLICK\') clicks FROM outbound_emails e LEFT JOIN documents d ON d.id=e.document_id WHERE e.organization_id=? ORDER BY e.id DESC LIMIT 200',[$org]);
         $documents=$this->rows("SELECT id,number,document_type,counterparty_name FROM documents WHERE organization_id=? AND document_type IN ('QUOTE','SALES_ORDER','DDT','SALES_INVOICE','CREDIT_NOTE') ORDER BY id DESC LIMIT 200",[$org]);
-        $this->view->render('operations/communications',compact('settings','messages','documents')+['title'=>'Comunicazioni e tracking']);
+        $canManageSmtp = $this->canShowRoleAction(['OWNER', 'ADMIN'], 'communications.write');
+        $this->view->render('operations/communications',compact('settings','messages','documents','canManageSmtp')+['title'=>'Comunicazioni e tracking']);
     }
-    public function settings(): never{$this->requireRoles(['OWNER','ADMIN']);(new MailService($this->db,Auth::organizationId(),Auth::id()))->saveSettings($_POST);$this->redirect('/operations/communications','Configurazione e-mail aggiornata.');}
+    public function settings(): never
+    {
+        $this->requireRoles(['OWNER','ADMIN']);
+        try {
+            (new MailService($this->db, Auth::organizationId(), Auth::id()))->saveSettings($_POST);
+        } catch (InvalidArgumentException $exception) {
+            $this->redirect('/operations/communications', $exception->getMessage(), 'error');
+        }
+        $this->redirect('/operations/communications', 'Configurazione e-mail aggiornata.');
+    }
+
+    public function smtpTest(): never
+    {
+        $this->requireRoles(['OWNER','ADMIN']);
+        try {
+            $error = (new MailService($this->db, Auth::organizationId(), Auth::id()))->sendTest((string) ($_POST['recipient'] ?? ''));
+        } catch (InvalidArgumentException $exception) {
+            $error = $exception->getMessage();
+        }
+        $this->audit('SMTP_TEST', 'communication_settings', Auth::organizationId(), ['accepted' => $error === null]);
+        $this->redirect('/operations/communications', $error ?? 'E-mail di prova accettata dal server SMTP. Controlla la casella del destinatario.', $error === null ? 'success' : 'error');
+    }
     public function queue(): never
     {
         $this->requireRoles(['OWNER','ADMIN','ACCOUNTANT','SALES']);$documentId=(int)($_POST['document_id']??0)?:null;$attachments=[];

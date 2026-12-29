@@ -167,6 +167,7 @@ final class Application
 
         $router->add('GET', '/operations/communications', [CommunicationsController::class, 'index']);
         $router->add('POST', '/operations/communications/settings', [CommunicationsController::class, 'settings']);
+        $router->add('POST', '/operations/communications/smtp-test', [CommunicationsController::class, 'smtpTest']);
         $router->add('POST', '/operations/communications/queue', [CommunicationsController::class, 'queue']);
         $router->add('POST', '/operations/communications/process', [CommunicationsController::class, 'process']);
         $router->add('GET', '/mail/o/{token}.gif', [CommunicationsController::class, 'open'], false);
