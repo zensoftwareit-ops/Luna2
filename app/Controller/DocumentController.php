@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace Luna\Controller;
 
-use Dompdf\Dompdf;
+use Luna\Service\CommercialPdf;
+use Luna\Service\OrganizationLogo;
 use InvalidArgumentException;
 use Luna\Core\Auth;
 use Luna\Core\Env;
@@ -492,37 +493,8 @@ final class DocumentController extends BaseController
         $statement = $this->db->prepare("SELECT * FROM {$partyTable} WHERE id = ? AND organization_id = ?");
         $statement->execute([$document['counterparty_id'], Auth::organizationId()]);
         $counterparty = $statement->fetch() ?: [];
-        $statement = $this->db->prepare('SELECT * FROM payment_schedules WHERE document_id = ? AND organization_id = ? ORDER BY installment_number');
-        $statement->execute([(int) $id, Auth::organizationId()]);
-        $paymentSchedules = $statement->fetchAll();
-
-        $vatSummary = [];
-        foreach ($lines as $line) {
-            $code = trim((string) ($line['vat_code'] ?? ''));
-            $nature = trim((string) ($line['vat_nature'] ?? ''));
-            $rate = round((float) ($line['vat_rate'] ?? 0), 2);
-            $description = trim((string) ($line['vat_description'] ?? ''));
-            $legalReference = trim((string) ($line['vat_legal_reference'] ?? ''));
-            $key = implode('|', [$code, $nature, number_format($rate, 2, '.', ''), $description, $legalReference]);
-            if (!isset($vatSummary[$key])) {
-                $vatSummary[$key] = [
-                    'code' => $code, 'nature' => $nature, 'rate' => $rate,
-                    'description' => $description, 'legal_reference' => $legalReference,
-                    'taxable' => 0.0, 'vat' => 0.0,
-                ];
-            }
-            $vatSummary[$key]['taxable'] += (float) ($line['taxable_amount'] ?? 0);
-            $vatSummary[$key]['vat'] += (float) ($line['vat_amount'] ?? 0);
-        }
-        $vatSummary = array_values($vatSummary);
-
-        ob_start();
-        require dirname(__DIR__, 2) . '/views/documents/pdf.php';
-        $html = (string) ob_get_clean();
-        $pdf = new Dompdf(['isRemoteEnabled' => false]);
-        $pdf->loadHtml($html, 'UTF-8');
-        $pdf->setPaper('A4');
-        $pdf->render();
+        $logo = (new OrganizationLogo($this->db, Auth::organizationId()))->preview();
+        $pdf = CommercialPdf::render($document, $lines, $organization ?: [], $counterparty, $definition, $logo);
         $pdf->stream(preg_replace('/[^A-Za-z0-9._-]/', '-', $document['number']) . '.pdf', ['Attachment' => empty($_GET['inline'])]);
         exit;
     }

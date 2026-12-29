@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Luna\Controller;
 
-use Dompdf\Dompdf;
 use Luna\Core\Auth;
+use Luna\Service\CommercialPdf;
 use Luna\Service\MailService;
+use Luna\Service\OrganizationLogo;
 
 final class CommunicationsController extends BaseController
 {
@@ -34,7 +35,8 @@ final class CommunicationsController extends BaseController
         $lines=$this->rows('SELECT * FROM document_lines WHERE document_id=? AND organization_id=? ORDER BY line_number',[$documentId,Auth::organizationId()]);$organization=$this->one('SELECT * FROM organizations WHERE id=?',[Auth::organizationId()]);
         $partyTable=$document['counterparty_type']==='SUPPLIER'?'suppliers':'customers';$counterparty=$this->one("SELECT * FROM {$partyTable} WHERE id=? AND organization_id=?",[$document['counterparty_id'],Auth::organizationId()])?:[];
         $labels=['QUOTE'=>['singular'=>'Preventivo'],'SALES_ORDER'=>['singular'=>'Ordine'],'DDT'=>['singular'=>'DDT'],'PROFORMA'=>['singular'=>'Proforma'],'SALES_INVOICE'=>['singular'=>'Fattura'],'CREDIT_NOTE'=>['singular'=>'Nota di credito'],'PURCHASE_ORDER'=>['singular'=>'Ordine fornitore'],'PURCHASE_INVOICE'=>['singular'=>'Fattura passiva']];$definition=$labels[$document['document_type']]??['singular'=>'Documento'];
-        ob_start();require dirname(__DIR__,2).'/views/documents/pdf.php';$html=(string)ob_get_clean();$pdf=new Dompdf(['isRemoteEnabled'=>false]);$pdf->loadHtml($html,'UTF-8');$pdf->setPaper('A4');$pdf->render();
+        $logo=(new OrganizationLogo($this->db,Auth::organizationId()))->preview();
+        $pdf=CommercialPdf::render($document,$lines,$organization?:[],$counterparty,$definition,$logo);
         $dir=dirname(__DIR__,2).'/storage/private/mail/'.Auth::organizationId();if(!is_dir($dir)){mkdir($dir,0770,true);}$name=preg_replace('/[^A-Za-z0-9._-]/','-',(string)$document['number']).'.pdf';$path=$dir.'/'.date('YmdHis').'-'.$documentId.'-'.$name;file_put_contents($path,$pdf->output(),LOCK_EX);return['path'=>$path,'name'=>$name];
     }
     private function one(string $sql,array $p):array|false{$s=$this->db->prepare($sql);$s->execute($p);return $s->fetch();}private function rows(string $sql,array $p):array{$s=$this->db->prepare($sql);$s->execute($p);return $s->fetchAll();}

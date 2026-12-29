@@ -324,6 +324,8 @@ final class Application
         $router->add('GET', '/settings/company', [PlatformController::class, 'index']);
         $router->add('POST', '/settings/company', [PlatformController::class, 'createCompany']);
         $router->add('POST', '/settings/company/update', [PlatformController::class, 'updateCompany']);
+        $router->add('POST', '/settings/company/logo', [PlatformController::class, 'saveLogo']);
+        $router->add('POST', '/settings/company/logo/remove', [PlatformController::class, 'removeLogo']);
         $router->add('POST', '/settings/company/{id}/select', [PlatformController::class, 'selectCompany']);
         $router->add('POST', '/settings/users', [PlatformController::class, 'createUser']);
         $router->add('GET', '/settings/users/{id}/edit', [PlatformController::class, 'editUser']);

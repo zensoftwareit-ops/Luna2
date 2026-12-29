@@ -97,6 +97,29 @@ $roleLabels = [
 <?php endif; ?>
 
 <?php if ($organization): ?>
+    <details class="card setup-panel" id="logo-aziendale" open>
+        <summary><span class="module-icon"><?= View::icon('briefcase') ?></span><span><strong>Logo aziendale</strong><small>Intestazione dei documenti commerciali.</small></span><?= View::icon('chevron', 'setup-chevron') ?></summary>
+        <?php if (empty($logoAvailable)): ?>
+            <p class="setup-form">Esegui le migrazioni per abilitare la configurazione del logo.</p>
+        <?php else: ?>
+            <div class="setup-form">
+                <?php if ($companyLogo): ?>
+                    <figure style="margin:0 0 1rem"><img src="<?= View::e($companyLogo['src']) ?>" alt="Logo aziendale corrente" style="max-width:180px;max-height:88px;width:auto;height:auto"><figcaption>Anteprima del logo salvato</figcaption></figure>
+                <?php endif; ?>
+                <form method="post" action="/settings/company/logo" enctype="multipart/form-data" class="stack-form compact-form">
+                    <input type="hidden" name="_token" value="<?= View::e(Csrf::token()) ?>">
+                    <label class="field"><span>File PNG o JPEG (max 2 MB, 2000 × 2000 pixel)</span><input type="file" name="logo" accept="image/png,image/jpeg" required></label>
+                    <button class="button primary" type="submit"><?= $companyLogo ? 'Sostituisci logo' : 'Carica logo' ?></button>
+                </form>
+                <?php if ($companyLogo): ?>
+                    <form method="post" action="/settings/company/logo/remove" data-confirm="Rimuovere il logo dalle prossime stampe commerciali?">
+                        <input type="hidden" name="_token" value="<?= View::e(Csrf::token()) ?>">
+                        <button class="button ghost" type="submit">Rimuovi logo</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    </details>
     <div class="settings-grid platform-grid">
         <section class="card settings-card user-create-card">
             <div class="card-header"><div><span class="section-kicker">Nuovo accesso</span><h2>Crea utente</h2></div><?= View::icon('users') ?></div>

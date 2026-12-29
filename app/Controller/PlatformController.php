@@ -6,6 +6,7 @@ namespace Luna\Controller;
 
 use DomainException;
 use Luna\Core\Auth;
+use Luna\Service\OrganizationLogo;
 use Luna\Service\OrganizationService;
 use PDOException;
 use Throwable;
@@ -47,7 +48,10 @@ final class PlatformController extends BaseController
         $credentials = $_SESSION['generated_credentials'] ?? null;
         unset($_SESSION['generated_credentials']);
         $roles = self::USER_ROLES;
-        $this->view->render('settings/company', compact('organizations', 'organization', 'users', 'credentials', 'roles', 'isSuperuser') + [
+        $logos = $organization ? new OrganizationLogo($this->db, $organizationId) : null;
+        $logoAvailable = $logos?->available() ?? false;
+        $companyLogo = $logoAvailable ? $logos->preview() : null;
+        $this->view->render('settings/company', compact('organizations', 'organization', 'users', 'credentials', 'roles', 'isSuperuser', 'logoAvailable', 'companyLogo') + [
             'title' => $isSuperuser ? 'Setup piattaforma' : 'Azienda e utenti',
         ]);
     }
@@ -104,6 +108,40 @@ final class PlatformController extends BaseController
         }
         $this->audit('UPDATE_ORGANIZATION', 'organization', $organizationId);
         $this->redirect('/settings/company', 'Dati aziendali aggiornati.');
+    }
+
+    public function saveLogo(): never
+    {
+        $organizationId = $this->requireOrganizationAdministrator();
+        $logos = new OrganizationLogo($this->db, $organizationId);
+        if (!$logos->available()) {
+            $this->redirect('/settings/company#logo-aziendale', 'Aggiorna il database prima di configurare il logo.', 'error');
+        }
+        $file = $_FILES['logo'] ?? [];
+        $path = $file['tmp_name'] ?? null;
+        if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_string($path) || !is_uploaded_file($path)) {
+            $this->redirect('/settings/company#logo-aziendale', 'Scegli un logo PNG o JPEG di massimo 2 MB.', 'error');
+        }
+        $bytes = file_get_contents($path, false, null, 0, OrganizationLogo::MAX_BYTES + 1);
+        try {
+            $logos->replace($bytes === false ? '' : $bytes);
+        } catch (\InvalidArgumentException $exception) {
+            $this->redirect('/settings/company#logo-aziendale', $exception->getMessage(), 'error');
+        }
+        $this->audit('SAVE_LOGO', 'organization', $organizationId);
+        $this->redirect('/settings/company#logo-aziendale', 'Logo aziendale salvato.');
+    }
+
+    public function removeLogo(): never
+    {
+        $organizationId = $this->requireOrganizationAdministrator();
+        $logos = new OrganizationLogo($this->db, $organizationId);
+        if (!$logos->available()) {
+            $this->redirect('/settings/company#logo-aziendale', 'Aggiorna il database prima di configurare il logo.', 'error');
+        }
+        $logos->remove();
+        $this->audit('REMOVE_LOGO', 'organization', $organizationId);
+        $this->redirect('/settings/company#logo-aziendale', 'Logo aziendale rimosso.');
     }
 
     public function createUser(): never
