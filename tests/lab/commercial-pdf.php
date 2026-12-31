@@ -23,7 +23,9 @@ $logo = ['src'=>'data:image/png;base64,' . base64_encode((string) ob_get_clean()
 $issuer = ['business_name'=>'Officina Digitale Demo S.r.l.', 'address'=>'Via dei Progetti 14', 'postal_code'=>'20100',
     'city'=>'Milano', 'province'=>'MI', 'country_code'=>'IT', 'vat_number'=>'00000000000', 'fiscal_regime'=>'RF01',
     'email'=>'ufficio@example.invalid', 'iban'=>'IT00X0000000000000000000000'];
-$party = ['business_name'=>'Studio Esempio', 'city'=>'Torino', 'province'=>'TO', 'country_code'=>'IT'];
+$party = ['business_name'=>'Studio Esempio S.r.l.', 'address'=>'Via delle Idee 28', 'postal_code'=>'10100', 'city'=>'Torino',
+    'province'=>'TO', 'country_code'=>'IT', 'vat_number'=>'00000000002', 'tax_code'=>'00000000002',
+    'sdi_code'=>'0000000', 'pec'=>'studio@example.invalid'];
 $assert = static function (bool $ok, string $test): void {
     if (!$ok) throw new RuntimeException($test);
     echo "PASS: $test\n";
@@ -42,6 +44,11 @@ foreach ([
         'payment_method_code'=>'MP05', 'payment_terms_label'=>'30 giorni dalla data fattura', 'taxable_total'=>$count * 120,
         'vat_total'=>$count * 26.4, 'total'=>$count * 146.4, 'balance_due'=>$count * 146.4,
         'notes'=>'Campione sintetico. Nessun dato aziendale reale.'];
+    if ($type === 'DDT') {
+        $document['subject'] = 'Consegna della dotazione per la postazione dimostrativa';
+        $document += ['transport_reason'=>'Consegna merce', 'destination_address'=>'Via delle Idee 28, Torino',
+            'carrier'=>'Trasporti Esempio', 'packages_count'=>2];
+    }
     $lines = [];
     for ($i=1; $i<=$count; ++$i) {
         $description = match ($i) {
@@ -62,5 +69,13 @@ foreach ([
         $assert(str_starts_with($bytes, '%PDF') && (str_contains($bytes, '/Subtype /Image') === ($brand !== null))
             && ($count > 10 ? $pages > 1 : $pages === 1), "$file $variant: PDF valido, logo atteso, $pages pagine");
         file_put_contents($argv[1] . '/' . $file . '-' . $variant . '.pdf', $bytes);
+    }
+    if ($type === 'QUOTE') {
+        $lines[1] = array_replace($lines[1], ['vat_rate'=>0, 'vat_code'=>'300', 'vat_nature'=>'N4',
+            'vat_description'=>'Operazione esente', 'vat_legal_reference'=>'Art. 10 DPR 633/72', 'vat_amount'=>0, 'total_amount'=>120]);
+        $document = array_replace($document, ['vat_total'=>26.4, 'total'=>266.4, 'balance_due'=>266.4]);
+        $pdf = CommercialPdf::render($document, $lines, $issuer, $party, ['singular'=>$title], $logo);
+        file_put_contents($argv[1] . '/preventivo-iva-mista.pdf', $pdf->output());
+        $assert($pdf->getCanvas()->get_page_count() === 1, 'preventivo con trattamento IVA misto su una pagina');
     }
 }

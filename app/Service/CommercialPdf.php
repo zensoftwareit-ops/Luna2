@@ -36,10 +36,13 @@ final class CommercialPdf
         $pdf->loadHtml($html, 'UTF-8');
         $pdf->setPaper('A4');
         $pdf->render();
-        $canvas = $pdf->getCanvas();
-        $font = $pdf->getFontMetrics()->getFont('DejaVu Sans');
-        $canvas->page_text($canvas->get_width() - 79, $canvas->get_height() - 37, 'Pagina {PAGE_NUM} / {PAGE_COUNT}',
-            $font, 7, [0.28, 0.33, 0.41]);
+        $pdf->getCanvas()->page_script(static function ($page, $count, $canvas, $fonts): void {
+            $label = "Pagina {$page} / {$count}";
+            $font = $fonts->getFont('DejaVu Sans');
+            $rightMargin = 16 * 72 / 25.4; // Same A4 print margin as the template.
+            $canvas->text($canvas->get_width() - $rightMargin - $fonts->getTextWidth($label, $font, 7),
+                $canvas->get_height() - 37, $label, $font, 7, [0.28, 0.33, 0.41]);
+        });
         return $pdf;
     }
 
@@ -60,15 +63,23 @@ final class CommercialPdf
     public static function descriptionParts(string $value): array
     {
         $lines = preg_split('/\R/u', $value) ?: [$value];
-        $wrapped = [];
+        $parts = [];
+        $block = [];
+        $characters = 0;
         foreach ($lines as $line) {
-            if ($line === '') {
-                $wrapped[] = '';
-            } else {
-                preg_match_all('/.{1,64}(?:\s+|$)|.{1,64}/u', $line, $matches);
-                array_push($wrapped, ...$matches[0]);
+            preg_match_all('/.{1,400}(?:\s+|$)|.{1,400}/u', $line, $matches);
+            foreach ($matches[0] ?: [''] as $segment) {
+                $length = mb_strlen($segment);
+                if ($block && (count($block) >= 8 || $characters + $length > 400)) {
+                    $parts[] = implode("\n", $block);
+                    $block = [];
+                    $characters = 0;
+                }
+                $block[] = $segment;
+                $characters += $length;
             }
         }
-        return array_map(static fn (array $part): string => implode("\n", $part), array_chunk($wrapped, 11)) ?: [''];
+        if ($block) $parts[] = implode("\n", $block);
+        return $parts ?: [''];
     }
 }
